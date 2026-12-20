@@ -1,31 +1,38 @@
 package tw.edu.irika.nttueclass.data.repository
 
 import android.content.Context
+import android.os.Environment
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import tw.edu.irika.nttueclass.data.local.db.dao.AnnouncementDao
 import tw.edu.irika.nttueclass.data.local.db.dao.CourseDao
 import tw.edu.irika.nttueclass.data.local.db.dao.CourseMaterialDao
 import tw.edu.irika.nttueclass.data.local.db.dao.TaskDao
 import tw.edu.irika.nttueclass.data.local.db.dao.TimetableDao
+import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
 import tw.edu.irika.nttueclass.data.local.security.SecureCredentialStorage
+import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.repository.IAnnouncementRepository
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
 import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
 import tw.edu.irika.nttueclass.domain.repository.ITaskRepository
 import tw.edu.irika.nttueclass.domain.repository.ITimetableRepository
+import tw.edu.irika.nttueclass.domain.repository.SyncSummary
 import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class DataSyncCoordinator @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+class DataSyncCoordinator private constructor(
+    private val context: Context,
     private val timetableRepository: ITimetableRepository,
     private val courseRepository: ICourseRepository,
     private val announcementRepository: IAnnouncementRepository,
@@ -35,65 +42,254 @@ class DataSyncCoordinator @Inject constructor(
     private val announcementDao: AnnouncementDao,
     private val taskDao: TaskDao,
     private val courseMaterialDao: CourseMaterialDao,
-    private val storage: SecureCredentialStorage
+    private val storage: SecureCredentialStorage,
+    private val classReminderScheduler: ClassReminderScheduler?,
+    private val appPreferencesRepository: AppPreferencesRepository?,
+    private val dispatchers: DispatcherProvider,
+    private val onRescheduleReminders: (suspend (List<tw.edu.irika.nttueclass.domain.model.TimetableSlot>) -> Unit)?,
+    private val onCancelReminders: (() -> Unit)?
 ) : IDataSyncCoordinator {
 
-    override suspend fun syncAllData(): Result<Unit> = withContext(Dispatchers.IO) {
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        timetableRepository: ITimetableRepository,
+        courseRepository: ICourseRepository,
+        announcementRepository: IAnnouncementRepository,
+        taskRepository: ITaskRepository,
+        timetableDao: TimetableDao,
+        courseDao: CourseDao,
+        announcementDao: AnnouncementDao,
+        taskDao: TaskDao,
+        courseMaterialDao: CourseMaterialDao,
+        storage: SecureCredentialStorage,
+        classReminderScheduler: ClassReminderScheduler,
+        appPreferencesRepository: AppPreferencesRepository,
+        dispatchers: DispatcherProvider
+    ) : this(
+        context = context,
+        timetableRepository = timetableRepository,
+        courseRepository = courseRepository,
+        announcementRepository = announcementRepository,
+        taskRepository = taskRepository,
+        timetableDao = timetableDao,
+        courseDao = courseDao,
+        announcementDao = announcementDao,
+        taskDao = taskDao,
+        courseMaterialDao = courseMaterialDao,
+        storage = storage,
+        classReminderScheduler = classReminderScheduler,
+        appPreferencesRepository = appPreferencesRepository,
+        dispatchers = dispatchers,
+        onRescheduleReminders = null,
+        onCancelReminders = null
+    )
+
+    internal constructor(
+        context: Context,
+        timetableRepository: ITimetableRepository,
+        courseRepository: ICourseRepository,
+        announcementRepository: IAnnouncementRepository,
+        taskRepository: ITaskRepository,
+        timetableDao: TimetableDao,
+        courseDao: CourseDao,
+        announcementDao: AnnouncementDao,
+        taskDao: TaskDao,
+        courseMaterialDao: CourseMaterialDao,
+        storage: SecureCredentialStorage,
+        dispatchers: DispatcherProvider,
+        onRescheduleReminders: suspend (List<tw.edu.irika.nttueclass.domain.model.TimetableSlot>) -> Unit = {},
+        onCancelReminders: () -> Unit = {}
+    ) : this(
+        context = context,
+        timetableRepository = timetableRepository,
+        courseRepository = courseRepository,
+        announcementRepository = announcementRepository,
+        taskRepository = taskRepository,
+        timetableDao = timetableDao,
+        courseDao = courseDao,
+        announcementDao = announcementDao,
+        taskDao = taskDao,
+        courseMaterialDao = courseMaterialDao,
+        storage = storage,
+        classReminderScheduler = null,
+        appPreferencesRepository = null,
+        dispatchers = dispatchers,
+        onRescheduleReminders = onRescheduleReminders,
+        onCancelReminders = onCancelReminders
+    )
+
+    private val activeSyncJob = AtomicReference<Job?>(null)
+
+    override fun cancelActiveSync() {
+        activeSyncJob.getAndSet(null)?.cancel()
+    }
+
+    override suspend fun syncAllData(): Result<SyncSummary> = withContext(dispatchers.io) {
+        val currentJob = coroutineContext.job
+        activeSyncJob.getAndSet(currentJob)?.cancel()
+
+        val succeeded = mutableListOf<String>()
+        val failed = linkedMapOf<String, String>()
+        var authError: Throwable? = null
+        var timetableSuccess = false
+
         try {
-            // 1. 先同步課表（取得最詳盡之節次、教室與授課教師資料）
-            val timetableSuccess = timetableRepository.syncTimetable()
-            // 2. 再同步課程列表（由最新課表資料互補缺少的選修課與授課教師）
-            val coursesSuccess = courseRepository.syncCourses()
-            // 3. 雙向互補：課表與課程資料庫中的授課教師與教室資訊進行最終校準補齊
-            courseRepository.crossEnrichCoursesAndTimetable()
+            // 1. 課表
+            try {
+                if (timetableRepository.syncTimetable()) {
+                    timetableSuccess = true
+                    succeeded.add("timetable")
+                } else {
+                    failed["timetable"] = "未取得課表資料"
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: SessionExpiredException) {
+                authError = e
+                failed["timetable"] = e.message ?: "登入已逾期"
+            } catch (e: Exception) {
+                failed["timetable"] = e.message ?: "課表同步失敗"
+            }
+
+            // 2. 課程（若前述尚未觸發 authError，或讓後續視情況略過）
+            if (authError == null) {
+                try {
+                    if (courseRepository.syncCourses()) {
+                        succeeded.add("courses")
+                    } else {
+                        failed["courses"] = "未取得課程資料"
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: SessionExpiredException) {
+                    authError = e
+                    failed["courses"] = e.message ?: "登入已逾期"
+                } catch (e: Exception) {
+                    failed["courses"] = e.message ?: "課程同步失敗"
+                }
+            } else {
+                failed["courses"] = authError.message ?: "登入已逾期"
+            }
+
+            // 3. 課表與課程雙向互補
+            runCatching { courseRepository.crossEnrichCoursesAndTimetable() }
 
             // 4. 並行同步公告與作業
-            val (announcementsSuccess, tasksSuccess) = coroutineScope {
-                val announcementsJob = async { announcementRepository.syncAnnouncements() }
-                val tasksJob = async { taskRepository.syncTasks() }
-                Pair(announcementsJob.await(), tasksJob.await())
-            }
-            courseRepository.updateCourseCounters()
+            if (authError == null) {
+                val (annOutcome, taskOutcome) = coroutineScope {
+                    val annJob = async {
+                        runModule("announcements") { announcementRepository.syncAnnouncements() }
+                    }
+                    val taskJob = async {
+                        runModule("tasks") { taskRepository.syncTasks() }
+                    }
+                    Pair(annJob.await(), taskJob.await())
+                }
 
-            // 5. 若課表同步成功，重新排程課前提醒
+                when (annOutcome) {
+                    ModuleOutcome.Success -> succeeded.add("announcements")
+                    is ModuleOutcome.AuthFailure -> {
+                        authError = annOutcome.error
+                        failed["announcements"] = annOutcome.error.message ?: "登入已逾期"
+                    }
+                    is ModuleOutcome.Failure -> failed["announcements"] = annOutcome.reason
+                }
+
+                when (taskOutcome) {
+                    ModuleOutcome.Success -> succeeded.add("tasks")
+                    is ModuleOutcome.AuthFailure -> {
+                        if (authError == null) authError = taskOutcome.error
+                        failed["tasks"] = taskOutcome.error.message ?: "登入已逾期"
+                    }
+                    is ModuleOutcome.Failure -> failed["tasks"] = taskOutcome.reason
+                }
+            } else {
+                val msg = authError.message ?: "登入已逾期"
+                failed["announcements"] = msg
+                failed["tasks"] = msg
+            }
+
+            runCatching { courseRepository.updateCourseCounters() }
+
+            // 5. 若課表同步成功，透過注入的 ClassReminderScheduler 重新排程課前提醒
             if (timetableSuccess) {
-                try {
+                runCatching {
                     val slots = timetableDao.getAllSlotsList().map { it.toDomain() }
-                    ClassReminderScheduler.rescheduleAll(context, slots)
-                } catch (_: Exception) {
+                    if (onRescheduleReminders != null) {
+                        onRescheduleReminders.invoke(slots)
+                    } else {
+                        classReminderScheduler?.rescheduleAll(slots)
+                    }
                 }
             }
 
-            // 6. 真實成功檢核：若全部模組均未獲取到任何有效伺服器資料，判定為同步未達成
-            if (!timetableSuccess && !coursesSuccess && !announcementsSuccess && !tasksSuccess) {
-                throw IOException("無法從學校伺服器取得最新資料，請檢查網路連線")
+            val summary = SyncSummary(
+                succeeded = succeeded.toList(),
+                failed = failed.toMap(),
+                authError = authError,
+                refreshedTimetable = timetableSuccess
+            )
+
+            // 6. 若整體遭遇 auth failure 且無任何成功，或全部失敗，明確回傳失敗
+            if (authError != null && !summary.hasAnySuccess) {
+                return@withContext Result.failure(authError)
+            }
+            if (!summary.hasAnySuccess) {
+                return@withContext Result.failure(
+                    IOException("無法從學校伺服器取得最新資料，請檢查網路連線")
+                )
             }
 
-            storage.saveLastSyncTimestamp(System.currentTimeMillis())
-            Result.success(Unit)
+            val now = System.currentTimeMillis()
+            storage.saveLastSyncTimestamp(now)
+            runCatching { appPreferencesRepository?.setLastSyncTimestamp(now) }
+
+            Result.success(summary)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            activeSyncJob.compareAndSet(currentJob, null)
         }
     }
 
-    override suspend fun clearAllData(): Unit = withContext(Dispatchers.IO) {
+    private sealed interface ModuleOutcome {
+        data object Success : ModuleOutcome
+        data class AuthFailure(val error: SessionExpiredException) : ModuleOutcome
+        data class Failure(val reason: String) : ModuleOutcome
+    }
+
+    private suspend fun runModule(name: String, block: suspend () -> Boolean): ModuleOutcome {
+        return try {
+            if (block()) ModuleOutcome.Success else ModuleOutcome.Failure("未取得${name}資料")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: SessionExpiredException) {
+            ModuleOutcome.AuthFailure(e)
+        } catch (e: Exception) {
+            ModuleOutcome.Failure(e.message ?: "${name}同步失敗")
+        }
+    }
+
+    override suspend fun clearAllData() = withContext(dispatchers.io) {
+        cancelActiveSync()
         timetableDao.deleteAll()
         courseDao.deleteAll()
         announcementDao.deleteAll()
         taskDao.deleteAll()
         courseMaterialDao.deleteAll()
-        try {
-            val baseDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+        runCatching {
+            val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
             File(baseDir, "materials").deleteRecursively()
-        } catch (_: Exception) {
         }
-        try {
-            for (day in 1..7) {
-                for (period in 1..14) {
-                    ClassReminderScheduler.cancelClassReminder(context, day, period)
-                }
+        runCatching {
+            if (onCancelReminders != null) {
+                onCancelReminders.invoke()
+            } else {
+                classReminderScheduler?.cancelAllReminders()
             }
-        } catch (_: Exception) {
         }
         Unit
     }

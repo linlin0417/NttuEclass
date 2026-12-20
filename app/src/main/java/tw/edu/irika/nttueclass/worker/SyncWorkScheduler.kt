@@ -6,39 +6,62 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import dagger.hilt.android.qualifiers.ApplicationContext
+import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
 import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
 
-object SyncWorkScheduler {
-
-    private const val UNIQUE_WORK_NAME = "nttu_eclass_periodic_sync"
+@Singleton
+class SyncWorkScheduler @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    private val prefsRepository: AppPreferencesRepository
+) {
 
     /**
-     * 排程 WorkManager 定期背景同步 (每 4 小時一次，套用連線與電量約束)
+     * 排程 WorkManager 定期背景同步。
+     * - intervalHours <= 0 時取消背景同步。
+     * - 使用 ExistingPeriodicWorkPolicy.UPDATE 確保設定變更即時生效。
      */
-    fun schedulePeriodicSync(context: Context) {
+    fun schedulePeriodicSync(intervalHours: Int, wifiOnly: Boolean) {
+        if (intervalHours <= 0) {
+            cancelPeriodicSync()
+            return
+        }
+
+        val networkType = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiredNetworkType(networkType)
             .setRequiresBatteryNotLow(true)
             .build()
 
         val syncRequest = PeriodicWorkRequestBuilder<EclassSyncWorker>(
-            4, TimeUnit.HOURS,
-            15, TimeUnit.MINUTES // 彈性執行間隔
+            intervalHours.toLong(), TimeUnit.HOURS,
+            15, TimeUnit.MINUTES
         )
             .setConstraints(constraints)
             .build()
 
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            UNIQUE_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            WORK_NAME,
+            ExistingPeriodicWorkPolicy.UPDATE,
             syncRequest
         )
     }
 
-    /**
-     * 取消背景同步
-     */
-    fun cancelPeriodicSync(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK_NAME)
+    suspend fun syncScheduleFromPrefs() {
+        val notifPrefs = prefsRepository.getPreferences().notifications
+        schedulePeriodicSync(
+            intervalHours = notifPrefs.syncIntervalHours,
+            wifiOnly = notifPrefs.syncWifiOnly
+        )
+    }
+
+    fun cancelPeriodicSync() {
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+    }
+
+    companion object {
+        const val WORK_NAME = "nttu_eclass_periodic_sync"
     }
 }

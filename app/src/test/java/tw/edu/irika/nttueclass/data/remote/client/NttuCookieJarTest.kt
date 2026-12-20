@@ -52,6 +52,7 @@ class NttuCookieJarTest {
             .build()
 
         jar1.saveFromResponse(eclassUrl, listOf(cookie1))
+        jar1.flushPersistence()
         assertTrue(storageFile.exists())
 
         // 模擬 App 冷啟動：建立全新的 NttuCookieJar 實例並載入相同磁碟檔案
@@ -99,6 +100,7 @@ class NttuCookieJarTest {
             .build()
 
         jar.saveFromResponse(eclassUrl, listOf(cookie))
+        jar.flushPersistence()
         assertTrue(storageFile.exists())
         assertTrue(jar.hasValidSession())
 

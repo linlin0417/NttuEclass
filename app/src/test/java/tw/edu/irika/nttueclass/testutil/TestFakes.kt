@@ -26,6 +26,13 @@ import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
 import tw.edu.irika.nttueclass.domain.repository.ITaskRepository
 import tw.edu.irika.nttueclass.domain.repository.ITimetableRepository
 import tw.edu.irika.nttueclass.pass.crypto.DonationData
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import tw.edu.irika.nttueclass.di.DispatcherProvider
+import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
+import tw.edu.irika.nttueclass.domain.auth.SessionState
+import tw.edu.irika.nttueclass.domain.repository.SyncSummary
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.InvocationHandler
@@ -255,18 +262,67 @@ class FakeCourseMaterialRepository : ICourseMaterialRepository {
     }
 }
 
+class TestDispatcherProvider(
+    override val io: CoroutineDispatcher = Dispatchers.Unconfined,
+    override val default: CoroutineDispatcher = Dispatchers.Unconfined,
+    override val main: CoroutineDispatcher = Dispatchers.Unconfined
+) : DispatcherProvider
+
+class FakeAuthSessionManager(
+    initialState: SessionState = SessionState.LoggedOut
+) : IAuthSessionManager {
+    private val _sessionState = MutableStateFlow(initialState)
+    override val sessionState = _sessionState.asStateFlow()
+    private var circuitBroken = false
+    val recordedReauthReasons = mutableListOf<ReauthReason>()
+
+    override fun isAuthenticated(): Boolean = _sessionState.value is SessionState.Authenticated
+    override fun currentStudentId(): String? = (_sessionState.value as? SessionState.Authenticated)?.studentId
+        ?: (_sessionState.value as? SessionState.Refreshing)?.studentId
+        ?: (_sessionState.value as? SessionState.ReauthRequired)?.studentId
+    override fun isAutoReloginCircuitBroken(): Boolean = circuitBroken
+    override fun tripAutoReloginCircuitBreaker() { circuitBroken = true }
+    override fun resetAutoReloginCircuitBreaker() { circuitBroken = false }
+    override fun onLoginSuccess(studentId: String) {
+        circuitBroken = false
+        _sessionState.value = SessionState.Authenticated(studentId)
+    }
+    override fun onAuthenticating() { _sessionState.value = SessionState.Authenticating }
+    override fun onRefreshing(studentId: String) { _sessionState.value = SessionState.Refreshing(studentId) }
+    override fun onRefreshSucceeded(studentId: String) {
+        circuitBroken = false
+        _sessionState.value = SessionState.Authenticated(studentId)
+    }
+    override fun onReauthRequired(studentId: String, reason: ReauthReason) {
+        recordedReauthReasons.add(reason)
+        _sessionState.value = SessionState.ReauthRequired(studentId, reason)
+    }
+    override fun onLockedOut(studentId: String?, unlockAtMillis: Long) {
+        _sessionState.value = SessionState.LockedOut(studentId, unlockAtMillis)
+    }
+    override fun onLoggedOut() {
+        circuitBroken = false
+        _sessionState.value = SessionState.LoggedOut
+    }
+}
+
 class FakeDataSyncCoordinator : IDataSyncCoordinator {
-    var syncResult: Result<Unit> = Result.success(Unit)
+    var syncResult: Result<SyncSummary> = Result.success(SyncSummary(succeeded = listOf("timetable")))
     var syncCalls = 0
     var clearCalls = 0
+    var cancelCalls = 0
 
-    override suspend fun syncAllData(): Result<Unit> {
+    override suspend fun syncAllData(): Result<SyncSummary> {
         syncCalls++
         return syncResult
     }
 
     override suspend fun clearAllData() {
         clearCalls++
+    }
+
+    override fun cancelActiveSync() {
+        cancelCalls++
     }
 }
 
@@ -295,7 +351,7 @@ class FakeBillingManager : BillingManager(context = null, storage = null) {
     }
 }
 
-class FakeAuthManager(
+open class FakeAuthManager(
     val fakeStorage: FakeSecureCredentialStorage = FakeSecureCredentialStorage(),
     val fakeLockout: AuthLockoutManager = AuthLockoutManager(createFakePrefs())
 ) : AuthManager(
@@ -306,6 +362,8 @@ class FakeAuthManager(
 ) {
     var loginResult: AuthResult = AuthResult.Success("11411188")
     var silentRefreshResult = true
+    var silentRefreshAuthResult: AuthResult? = null
+    var silentRefreshCalls = 0
     var logoutCalls = 0
 
     override suspend fun login(studentId: String, password: String): AuthResult {
@@ -317,8 +375,13 @@ class FakeAuthManager(
         fakeStorage.clearCredentials()
     }
 
-    override suspend fun silentRefreshSession(): Boolean {
-        return silentRefreshResult
+    override suspend fun silentRefreshSession(): AuthResult {
+        silentRefreshCalls++
+        return silentRefreshAuthResult ?: if (silentRefreshResult) {
+            AuthResult.Success(fakeStorage.getStudentId() ?: "11411188")
+        } else {
+            AuthResult.InvalidCredentials(4, "學號或密碼錯誤")
+        }
     }
 }
 
@@ -367,7 +430,9 @@ open class FakeSessionManager(
     client = OkHttpClient(),
     cookieJar = NttuCookieJar(),
     storage = storage,
-    authManager = FakeAuthManager(storage as? FakeSecureCredentialStorage ?: FakeSecureCredentialStorage())
+    authManager = FakeAuthManager(storage as? FakeSecureCredentialStorage ?: FakeSecureCredentialStorage()),
+    authSessionManager = FakeAuthSessionManager(),
+    dispatchers = TestDispatcherProvider()
 ) {
     override suspend fun fetchHtmlWithAuth(url: String): String = htmlToReturn
 }

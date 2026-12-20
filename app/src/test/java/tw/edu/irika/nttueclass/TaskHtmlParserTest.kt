@@ -57,14 +57,14 @@ class TaskHtmlParserTest {
         val task1 = tasks[0]
         assertEquals("期中報告", task1.title)
         assertEquals("行動應用開發", task1.courseName)
-        assertEquals("5678", task1.id)
+        assertTrue(task1.id.endsWith("_ASSIGNMENT_5678"))
         assertEquals("${NttuHttpClient.BASE_URL}/course/1234/homework/5678", task1.url)
         assertFalse(task1.isSubmitted)
         assertEquals(TaskType.ASSIGNMENT, task1.type)
 
         val task2 = tasks[1]
         assertEquals("作業一", task2.title)
-        assertEquals("5679", task2.id)
+        assertTrue(task2.id.endsWith("_ASSIGNMENT_5679"))
         assertTrue(task2.isSubmitted)
         assertEquals(TaskStatus.COMPLETED, task2.status)
         assertEquals("95", task2.score)
@@ -151,7 +151,7 @@ class TaskHtmlParserTest {
         assertEquals(1, tasks.size)
         val task = tasks[0]
         assertEquals("期末專題報告", task.title)
-        assertEquals("999", task.id)
+        assertTrue(task.id.endsWith("_ASSIGNMENT_999"))
         assertEquals("${NttuHttpClient.BASE_URL}/app/homework/view.php?id=999", task.url)
         assertFalse(task.isSubmitted)
     }
@@ -235,7 +235,7 @@ class TaskHtmlParserTest {
         assertEquals(3, tasks.size)
 
         val task1 = tasks[0]
-        assertEquals("101", task1.id)
+        assertEquals("12345_ASSIGNMENT_101", task1.id)
         assertEquals("0223隨堂作業-請寫下一句，你覺得\"...", task1.title)
         assertEquals("運動與健康(二)[11,12]", task1.courseName)
         assertEquals("12345", task1.courseId)
@@ -246,14 +246,14 @@ class TaskHtmlParserTest {
         assertTrue("Normalized due date should end with 06-19 23:59", task1.dueDateTime.endsWith("06-19 23:59"))
 
         val task2 = tasks[1]
-        assertEquals("102", task2.id)
+        assertEquals("12345_ASSIGNMENT_102", task2.id)
         assertEquals("0406清明連假，線上作業，運動相關...", task2.title)
         assertFalse(task2.isSubmitted)
         assertEquals(null, task2.score)
         assertTrue(task2.dueDateTime.endsWith("06-19 23:59"))
 
         val task3 = tasks[2]
-        assertEquals("103", task3.id)
+        assertEquals("12345_ASSIGNMENT_103", task3.id)
         assertEquals("補交作業區(有缺測驗未完成者才需要...", task3.title)
         assertFalse(task3.isSubmitted)
         assertEquals(null, task3.score)
@@ -290,7 +290,7 @@ class TaskHtmlParserTest {
 
         assertEquals(1, tasks.size)
         val task = tasks[0]
-        assertEquals("888", task.id)
+        assertEquals("9999_QUESTIONNAIRE_888", task.id)
         assertEquals("課程滿意度調查", task.title)
         assertEquals("軟體工程", task.courseName)
         assertEquals(TaskType.QUESTIONNAIRE, task.type)

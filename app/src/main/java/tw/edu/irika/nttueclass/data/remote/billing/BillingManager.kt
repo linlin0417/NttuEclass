@@ -14,32 +14,38 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import tw.edu.irika.nttueclass.data.local.security.SecureCredentialStorage
+import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.pass.crypto.DonationData
 import tw.edu.irika.nttueclass.pass.crypto.DonationIntegerHelper
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Google Play 內購商品 ID 規範定義
  */
 object BillingProducts {
     // 消耗型 (Tip Jar / maimai / 咖啡)
-    const val COFFEE_SMALL = "sponsor_coffee_small"       // 冰美式/maimai (NT$ 40)
-    const val COFFEE_MEDIUM = "sponsor_coffee_medium"     // 大杯拿鐵咖啡 (NT$ 75)
-    const val DINNER_LARGE = "sponsor_dinner_large"       // 澎湃晚餐 (NT$ 150)
+    const val COFFEE_SMALL = "sponsor_coffee_small"
+    const val COFFEE_MEDIUM = "sponsor_coffee_medium"
+    const val DINNER_LARGE = "sponsor_dinner_large"
 
     // 訂閱型 (月度守護者)
-    const val SUB_MONTHLY_BASIC = "sponsor_sub_monthly_basic" // 初階月贊助 (Tier 1, NT$ 50/月)
-    const val SUB_MONTHLY_PRO = "sponsor_sub_monthly_pro"     // 核心領航者 (Tier 2, NT$ 120/月)
+    const val SUB_MONTHLY_BASIC = "sponsor_sub_monthly_basic"
+    const val SUB_MONTHLY_PRO = "sponsor_sub_monthly_pro"
 
     // 非消耗型 (永久榮譽徽章)
-    const val GOLD_SUPPORTER = "sponsor_gold_supporter"   // 榮譽永久贊助徽章 (NT$ 300)
+    const val GOLD_SUPPORTER = "sponsor_gold_supporter"
 }
 
 /**
@@ -47,12 +53,20 @@ object BillingProducts {
  */
 open class BillingManager(
     private val context: Context?,
-    private val storage: SecureCredentialStorage? = context?.let { SecureCredentialStorage(it) }
+    private val storage: SecureCredentialStorage? = context?.let { SecureCredentialStorage(it) },
+    private val dispatchers: DispatcherProvider? = null
 ) : PurchasesUpdatedListener {
 
-    constructor(context: Context) : this(context, SecureCredentialStorage(context))
+    constructor(context: Context) : this(context, SecureCredentialStorage(context), null)
 
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val ioDispatcher: CoroutineDispatcher
+        get() = dispatchers?.io ?: Dispatchers.IO
+
+    private val mainDispatcher: CoroutineDispatcher
+        get() = dispatchers?.main ?: Dispatchers.Main
+
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val isConnecting = AtomicBoolean(false)
 
     protected val _isConnected = MutableStateFlow(false)
     open val isConnected: StateFlow<Boolean> get() = _isConnected.asStateFlow()
@@ -65,7 +79,10 @@ open class BillingManager(
     protected val _statusMessage = MutableStateFlow("尚未連線至 Google Play")
     open val statusMessage: StateFlow<String> get() = _statusMessage.asStateFlow()
 
-    private var productDetailsMap = mutableMapOf<String, ProductDetails>()
+    protected val _productPricesFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+    open val productPricesFlow: StateFlow<Map<String, String>> get() = _productPricesFlow.asStateFlow()
+
+    private val productDetailsMap = ConcurrentHashMap<String, ProductDetails>()
 
     private val billingClient: BillingClient by lazy {
         val pendingParams = PendingPurchasesParams.newBuilder()
@@ -84,15 +101,32 @@ open class BillingManager(
         }
     }
 
-    fun startBillingConnection(onConnected: (() -> Unit)? = null) {
+    open fun startBillingConnection(onConnected: (() -> Unit)? = null) {
+        if (context == null) return
+
+        if (billingClient.isReady) {
+            _isConnected.value = true
+            queryProducts()
+            revalidatePurchases()
+            if (onConnected != null) {
+                scope.launch(mainDispatcher) { onConnected() }
+            }
+            return
+        }
+
+        if (!isConnecting.compareAndSet(false, true)) return
+
         billingClient.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(billingResult: BillingResult) {
+                isConnecting.set(false)
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     _isConnected.value = true
                     _statusMessage.value = "Google Play 商店已連線"
                     queryProducts()
                     revalidatePurchases()
-                    onConnected?.invoke()
+                    if (onConnected != null) {
+                        scope.launch(mainDispatcher) { onConnected() }
+                    }
                 } else {
                     _isConnected.value = false
                     _statusMessage.value = "Google Play 服務未就緒 (代碼: ${billingResult.responseCode})，請檢查網路連線或 Play 商店設定"
@@ -100,15 +134,13 @@ open class BillingManager(
             }
 
             override fun onBillingServiceDisconnected() {
+                isConnecting.set(false)
                 _isConnected.value = false
                 _statusMessage.value = "與 Google Play 商店連線中斷"
             }
         })
     }
 
-    /**
-     * 查詢商品資訊
-     */
     private fun queryProducts() {
         val inAppProducts = listOf(
             QueryProductDetailsParams.Product.newBuilder()
@@ -135,7 +167,10 @@ open class BillingManager(
 
         billingClient.queryProductDetailsAsync(inAppParams) { result, queryProductDetailsResult ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                queryProductDetailsResult.productDetailsList.forEach { productDetailsMap[it.productId] = it }
+                queryProductDetailsResult.productDetailsList.forEach { details ->
+                    productDetailsMap[details.productId] = details
+                }
+                publishPricesSnapshot()
             }
         }
 
@@ -156,14 +191,32 @@ open class BillingManager(
 
         billingClient.queryProductDetailsAsync(subParams) { result, queryProductDetailsResult ->
             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                queryProductDetailsResult.productDetailsList.forEach { productDetailsMap[it.productId] = it }
+                queryProductDetailsResult.productDetailsList.forEach { details ->
+                    productDetailsMap[details.productId] = details
+                }
+                publishPricesSnapshot()
             }
         }
     }
 
-    /**
-     * 發起購買流程
-     */
+    private fun publishPricesSnapshot() {
+        val snapshot = buildMap<String, String> {
+            productDetailsMap.forEach { (productId, details) ->
+                val price = details.oneTimePurchaseOfferDetails?.formattedPrice
+                    ?: details.subscriptionOfferDetails
+                        ?.firstOrNull()
+                        ?.pricingPhases
+                        ?.pricingPhaseList
+                        ?.lastOrNull()
+                        ?.formattedPrice
+                if (!price.isNullOrBlank()) {
+                    put(productId, price)
+                }
+            }
+        }
+        _productPricesFlow.value = snapshot
+    }
+
     open fun launchPurchase(activity: Activity, productId: String, isSubscription: Boolean = false) {
         val details = productDetailsMap[productId]
         if (details == null) {
@@ -194,9 +247,6 @@ open class BillingManager(
         billingClient.launchBillingFlow(activity, flowParams)
     }
 
-    /**
-     * 購買結果回調
-     */
     override fun onPurchasesUpdated(billingResult: BillingResult, purchases: List<Purchase>?) {
         if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && purchases != null) {
             for (purchase in purchases) {
@@ -209,9 +259,6 @@ open class BillingManager(
         }
     }
 
-    /**
-     * 處理單筆購買
-     */
     private fun handlePurchase(purchase: Purchase) {
         if (purchase.purchaseState != Purchase.PurchaseState.PURCHASED) return
 
@@ -220,7 +267,6 @@ open class BillingManager(
                 BillingProducts.COFFEE_SMALL,
                 BillingProducts.COFFEE_MEDIUM,
                 BillingProducts.DINNER_LARGE -> {
-                    // 消耗型商品 -> 立即調用 consumeAsync
                     val consumeParams = ConsumeParams.newBuilder()
                         .setPurchaseToken(purchase.purchaseToken)
                         .build()
@@ -234,7 +280,6 @@ open class BillingManager(
                 BillingProducts.SUB_MONTHLY_BASIC,
                 BillingProducts.SUB_MONTHLY_PRO,
                 BillingProducts.GOLD_SUPPORTER -> {
-                    // 訂閱與非消耗型 -> 進行確認 (acknowledge)
                     if (!purchase.isAcknowledged) {
                         val ackParams = AcknowledgePurchaseParams.newBuilder()
                             .setPurchaseToken(purchase.purchaseToken)
@@ -253,9 +298,6 @@ open class BillingManager(
         }
     }
 
-    /**
-     * 將商品權益回寫至 64-bit 贊助整數與本地加密存儲
-     */
     fun applyProductBenefit(productId: String) {
         val current = DonationIntegerHelper.decode(storage?.getDonationInteger() ?: 0L)
         val updated = when (productId) {
@@ -273,7 +315,7 @@ open class BillingManager(
     }
 
     private suspend fun queryPurchasesInternal(params: QueryPurchasesParams): Pair<BillingResult, List<Purchase>> =
-        kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+        suspendCancellableCoroutine { continuation ->
             billingClient.queryPurchasesAsync(params) { result, purchasesList ->
                 if (continuation.isActive) {
                     continuation.resumeWith(Result.success(Pair(result, purchasesList)))
@@ -281,15 +323,13 @@ open class BillingManager(
             }
         }
 
-    /**
-     * 防惡意退款動態重新驗證 (Dynamic Re-validation)
-     *
-     * 每次啟動或手動觸發時向 Google Play 查詢當前有效訂單。
-     * 若訂單遭 Google 退款或作廢 (Voided)，自動收回特權與徽章。
-     */
     open fun revalidatePurchases(onResult: ((Boolean, String) -> Unit)? = null) {
         if (!_isConnected.value) {
-            onResult?.invoke(false, "尚未連線至 Google Play")
+            if (onResult != null) {
+                scope.launch(mainDispatcher) {
+                    onResult(false, "尚未連線至 Google Play")
+                }
+            }
             return
         }
 
@@ -298,7 +338,6 @@ open class BillingManager(
             var activeSubTier = 0
             var hasGoldBadge = false
 
-            // 1. 查詢訂閱有效性
             val subsParams = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.SUBS)
                 .build()
@@ -319,7 +358,6 @@ open class BillingManager(
                 }
             }
 
-            // 2. 查詢非消耗型有效性
             val inAppParams = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build()
@@ -336,21 +374,16 @@ open class BillingManager(
                 }
             }
 
-            // 3. 比對本地記錄並執行退款撤回
             val current = DonationIntegerHelper.decode(storage?.getDonationInteger() ?: 0L)
             var modified = false
             var message = "購買狀態驗證正常"
 
-            // 檢查月贊助退款
             if (current.tier > 0 && !hasActiveSub) {
-                // 原有月贊助但已無有效訂單 (退款或到期) -> 收回
                 modified = true
                 message = "檢測到月度贊助已失效或已退款，已自動收回月贊助階層"
             }
 
-            // 檢查永久徽章退款
             if (current.isFounder && !hasGoldBadge && !current.isLifetime) {
-                // 原有贊助徽章但已遭退款 -> 收回
                 modified = true
                 message = "檢測到贊助訂單已退款，已自動收回榮譽贊助徽章"
             }
@@ -364,7 +397,11 @@ open class BillingManager(
             }
 
             _statusMessage.value = message
-            onResult?.invoke(true, message)
+            if (onResult != null) {
+                withContext(mainDispatcher) {
+                    onResult(true, message)
+                }
+            }
         }
     }
 
@@ -376,6 +413,8 @@ open class BillingManager(
 
     open fun endConnection() {
         if (context != null) {
+            isConnecting.set(false)
+            _isConnected.value = false
             billingClient.endConnection()
         }
     }

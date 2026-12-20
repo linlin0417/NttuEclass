@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="sharedpref" path="encrypted_prefs.xml"/>
+        <exclude domain="sharedpref" path="nttu_secure_credentials_prefs.xml"/>
+        <exclude domain="sharedpref" path="nttu_auth_lockout_prefs.xml"/>
+        <exclude domain="file" path="nttu_cookies.json"/>
+        <exclude domain="file" path="nttu_cookies.enc"/>
     </cloud-backup>
     <device-transfer>
-        <exclude domain="sharedpref" path="encrypted_prefs.xml"/>
+        <exclude domain="sharedpref" path="nttu_secure_credentials_prefs.xml"/>
+        <exclude domain="sharedpref" path="nttu_auth_lockout_prefs.xml"/>
+        <exclude domain="file" path="nttu_cookies.json"/>
+        <exclude domain="file" path="nttu_cookies.enc"/>
     </device-transfer>
 </data-extraction-rules>

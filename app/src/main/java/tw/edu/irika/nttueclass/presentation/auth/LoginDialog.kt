@@ -41,8 +41,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import tw.edu.irika.nttueclass.domain.auth.SessionState
+import tw.edu.irika.nttueclass.ui.motion.MotionExpandable
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
 import tw.edu.irika.nttueclass.ui.theme.StatusWarning
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val DIALOG_LOCKOUT_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
 fun LoginDialog(
@@ -52,9 +59,14 @@ fun LoginDialog(
 ) {
     val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
     val successState = uiState as? AuthUiState.Success
+    val sessionState = successState?.sessionState ?: SessionState.LoggedOut
 
-    val initialStudentId = successState?.studentId.orEmpty()
-    var studentId by remember(initialStudentId) { mutableStateOf(initialStudentId) }
+    val prefillStudentId = when (sessionState) {
+        is SessionState.ReauthRequired -> sessionState.studentId
+        is SessionState.LockedOut -> sessionState.studentId.orEmpty()
+        else -> successState?.studentId.orEmpty()
+    }
+    var studentId by remember(prefillStudentId) { mutableStateOf(prefillStudentId) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
 
@@ -63,6 +75,15 @@ fun LoginDialog(
     val shouldWarn = successState?.shouldWarn ?: false
     val isLoading = successState?.isLoggingIn ?: false
     val errorMessage = successState?.loginErrorMessage
+    val lockedUntilText = remember(sessionState) {
+        (sessionState as? SessionState.LockedOut)?.unlockAtMillis?.let { millis ->
+            runCatching {
+                Instant.ofEpochMilli(millis)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DIALOG_LOCKOUT_FORMATTER)
+            }.getOrNull()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = {
@@ -81,7 +102,7 @@ fun LoginDialog(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "網路學園 3.0 帳號登入",
+                    text = if (sessionState is SessionState.ReauthRequired) "重新驗證登入" else "網路學園 3.0 帳號登入",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -92,12 +113,13 @@ fun LoginDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 僅在有鎖定風險或已鎖定時顯示警示卡片
-                if (isLocked || shouldWarn) {
+                // 鎖定或錯誤次數警示卡片
+                MotionExpandable(visible = isLocked || shouldWarn) {
                     Surface(
                         color = if (isLocked) StatusUrgent.copy(alpha = 0.12f)
                         else StatusWarning.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier.padding(10.dp),
@@ -120,8 +142,15 @@ fun LoginDialog(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = if (isLocked) "密碼已達 5 次錯誤，系統防護冷卻 30 分鐘中。"
-                                    else "密碼輸入錯誤，目前剩餘 $remainingAttempts 次嘗試機會。",
+                                    text = if (isLocked) {
+                                        if (lockedUntilText != null) {
+                                            "帳號暫時鎖定，請於 $lockedUntilText 後再試。"
+                                        } else {
+                                            "密碼已達 5 次錯誤，系統防護冷卻 30 分鐘中。"
+                                        }
+                                    } else {
+                                        "密碼輸入錯誤，目前剩餘 $remainingAttempts 次嘗試機會。"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -130,7 +159,6 @@ fun LoginDialog(
                     }
                 }
 
-                // 學號輸入框
                 OutlinedTextField(
                     value = studentId,
                     onValueChange = { studentId = it },
@@ -144,7 +172,6 @@ fun LoginDialog(
                     enabled = !isLoading && !isLocked
                 )
 
-                // 密碼輸入框
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
@@ -156,7 +183,7 @@ fun LoginDialog(
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
                                 imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = null
+                                contentDescription = if (passwordVisible) "隱藏密碼" else "顯示密碼"
                             )
                         }
                     },
@@ -168,17 +195,16 @@ fun LoginDialog(
                     enabled = !isLoading && !isLocked
                 )
 
-                // 錯誤訊息提示
-                errorMessage?.let { msg ->
+                // 錯誤訊息提示 (平滑展開)
+                MotionExpandable(visible = !errorMessage.isNullOrBlank()) {
                     Text(
-                        text = msg,
+                        text = errorMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = StatusUrgent,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
 
-                // Keystore 安全說明
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Default.Security,

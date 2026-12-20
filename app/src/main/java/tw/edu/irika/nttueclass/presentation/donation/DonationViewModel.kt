@@ -4,13 +4,14 @@ import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import tw.edu.irika.nttueclass.data.remote.billing.BillingManager
-import tw.edu.irika.nttueclass.pass.crypto.DonationData
 import tw.edu.irika.nttueclass.pass.crypto.DonationIntegerHelper
 import javax.inject.Inject
 
@@ -19,15 +20,22 @@ class DonationViewModel @Inject constructor(
     private val billingManager: BillingManager
 ) : ViewModel() {
 
+    init {
+        billingManager.startBillingConnection()
+    }
+
     val uiState: StateFlow<DonationUiState> = combine(
         billingManager.isConnected,
         billingManager.donationData,
+        billingManager.productPricesFlow,
         billingManager.statusMessage
-    ) { isConnected, donationData, statusMessage ->
+    ) { isConnected, donationData, prices, statusMessage ->
         DonationUiState.Success(
             isConnected = isConnected,
             donationData = donationData,
             donationInteger = DonationIntegerHelper.encode(donationData),
+            badges = donationData.badgeList.toImmutableList(),
+            productPrices = prices.toImmutableMap(),
             statusMessage = statusMessage
         ) as DonationUiState
     }.catch { e ->
@@ -38,6 +46,10 @@ class DonationViewModel @Inject constructor(
         initialValue = DonationUiState.Loading
     )
 
+    fun retryConnection() {
+        billingManager.startBillingConnection()
+    }
+
     fun launchPurchase(activity: Activity, productId: String, isSubscription: Boolean = false) {
         billingManager.launchPurchase(activity, productId, isSubscription)
     }
@@ -45,10 +57,6 @@ class DonationViewModel @Inject constructor(
     fun revalidatePurchases(onResult: ((Boolean, String) -> Unit)? = null) {
         billingManager.revalidatePurchases(onResult)
     }
-
-    override fun onCleared() {
-        super.onCleared()
-        billingManager.endConnection()
-    }
+    // Intentionally do NOT call billingManager.endConnection() here:
+    // BillingManager is a @Singleton shared across screens.
 }
-

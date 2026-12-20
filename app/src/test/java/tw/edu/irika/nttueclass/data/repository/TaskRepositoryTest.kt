@@ -14,8 +14,10 @@ import tw.edu.irika.nttueclass.data.local.db.entity.TaskEntity
 import tw.edu.irika.nttueclass.data.remote.auth.AuthLockoutManager
 import tw.edu.irika.nttueclass.data.remote.auth.AuthManager
 import tw.edu.irika.nttueclass.data.remote.client.NttuCookieJar
+import tw.edu.irika.nttueclass.testutil.FakeAuthSessionManager
 import tw.edu.irika.nttueclass.testutil.FakeCourseRepository
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 import tw.edu.irika.nttueclass.testutil.createFakePrefs
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
@@ -77,7 +79,9 @@ class TaskRepositoryTest {
             client = OkHttpClient(),
             cookieJar = NttuCookieJar(),
             storage = fakeStorage,
-            authManager = authManager
+            authManager = authManager,
+            authSessionManager = FakeAuthSessionManager(),
+            dispatchers = TestDispatcherProvider()
         )
     }
 
@@ -106,7 +110,8 @@ class TaskRepositoryTest {
             courseDao = fakeCourseDao,
             sessionManager = sessionManager,
             storage = fakeStorage,
-            courseRepositoryProvider = Provider { fakeCourseRepo }
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
         )
 
         // 1. 未登入狀態 -> 應遮蔽任務資料
@@ -133,7 +138,8 @@ class TaskRepositoryTest {
             courseDao = fakeCourseDao,
             sessionManager = sessionManager,
             storage = fakeStorage,
-            courseRepositoryProvider = Provider { fakeCourseRepo }
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
         )
 
         val result = repo.syncTasks()

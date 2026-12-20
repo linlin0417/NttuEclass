@@ -3,6 +3,7 @@ package tw.edu.irika.nttueclass.presentation.dashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -10,8 +11,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import tw.edu.irika.nttueclass.di.DispatcherProvider
+import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
+import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.domain.model.AcademicTermHelper
 import tw.edu.irika.nttueclass.domain.model.Announcement
 import tw.edu.irika.nttueclass.domain.model.Course
@@ -19,7 +24,6 @@ import tw.edu.irika.nttueclass.domain.model.StandardPeriods
 import tw.edu.irika.nttueclass.domain.model.TaskItem
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
-import tw.edu.irika.nttueclass.data.local.security.SecureCredentialStorage
 import tw.edu.irika.nttueclass.domain.repository.IAnnouncementRepository
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
 import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
@@ -36,7 +40,8 @@ class DashboardViewModel @Inject constructor(
     private val taskRepository: ITaskRepository,
     private val announcementRepository: IAnnouncementRepository,
     private val dataSyncCoordinator: IDataSyncCoordinator,
-    private val storage: SecureCredentialStorage
+    private val authSessionManager: IAuthSessionManager,
+    private val dispatchers: DispatcherProvider
 ) : ViewModel() {
 
     private val _isSyncing = MutableStateFlow(false)
@@ -55,91 +60,191 @@ class DashboardViewModel @Inject constructor(
         val announcements: List<Announcement>
     )
 
-    val uiState: StateFlow<DashboardUiState> = combine(
+    private val rawDataFlow = combine(
         timetableRepository.getTimetableStream(),
         courseRepository.getCoursesStream(),
         taskRepository.getTasksStream(),
         announcementRepository.getAnnouncementsStream()
     ) { slots, courses, tasks, announcements ->
         DashboardRawData(slots, courses, tasks, announcements)
-    }.combine(tickerFlow) { rawData, currentLocalTime ->
-        computeSuccessState(rawData, currentLocalTime, _isSyncing.value)
-    }.combine(_isSyncing) { state, syncing ->
-        state.copy(isSyncing = syncing) as DashboardUiState
-    }.catch { e ->
-        emit(DashboardUiState.Error(e.message ?: "無法載入首頁資料"))
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = DashboardUiState.Loading
-    )
+    }
+
+    val uiState: StateFlow<DashboardUiState> = combine(
+        rawDataFlow,
+        authSessionManager.sessionState,
+        tickerFlow,
+        _isSyncing
+    ) { rawData, sessionState, currentLocalTime, syncing ->
+        computeSuccessState(
+            rawData = rawData,
+            sessionState = sessionState,
+            currentLocalTime = currentLocalTime,
+            isSyncing = syncing
+        ) as DashboardUiState
+    }.flowOn(dispatchers.default)
+        .catch { e ->
+            emit(DashboardUiState.Error(e.message ?: "無法載入首頁資料"))
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = DashboardUiState.Loading
+        )
 
     private fun computeSuccessState(
         rawData: DashboardRawData,
+        sessionState: SessionState,
         currentLocalTime: LocalTime,
         isSyncing: Boolean
     ): DashboardUiState.Success {
         val now = LocalDate.now()
         val todayWeekday = now.dayOfWeek.value // 1=Mon .. 7=Sun
-        val weekdayNames = listOf("週一", "週二", "週三", "週四", "週五", "週六", "週日")
-        val weekdayStr = weekdayNames.getOrElse(todayWeekday - 1) { "今日" }
+        val weekdayStr = WEEKDAY_NAMES.getOrElse(todayWeekday - 1) { "今日" }
         val semesterDisplay = AcademicTermHelper.getCurrentSemesterDisplay(now)
         val dateSubtitle = "$semesterDisplay · 今日$weekdayStr · ${now.monthValue}月${now.dayOfMonth}日"
+
+        val coursesById = rawData.courses.associateBy { it.id }
 
         val todaySlots = rawData.timetableSlots
             .filter { it.dayOfWeek == todayWeekday }
             .sortedBy { it.periodNumber }
 
-        val nextSlot = todaySlots.firstOrNull { slot ->
+        val todayClasses = todaySlots.map { slot ->
+            toClassCard(slot, rawData.courses, coursesById)
+        }.toImmutableList()
+
+        val nextClass = todaySlots.firstOrNull { slot ->
             val period = StandardPeriods.getByPeriodNumber(slot.periodNumber)
             if (period != null) {
-                val parts = period.endTime.split(":")
-                val endHour = parts.getOrNull(0)?.toIntOrNull() ?: 23
-                val endMinute = parts.getOrNull(1)?.toIntOrNull() ?: 59
-                val endTime = LocalTime.of(endHour, endMinute)
+                val endTime = parseEndTime(period.endTime)
                 currentLocalTime.isBefore(endTime)
-            } else true
-        }
-
-        val urgentTask = run {
-            val activeTasks = rawData.tasks.filter { !it.isSubmitted && it.status != TaskStatus.OVERDUE }
-            if (activeTasks.isNotEmpty()) {
-                activeTasks.sortedWith(
-                    compareBy(
-                        { it.status != TaskStatus.URGENT },
-                        { it.status != TaskStatus.WARNING },
-                        { it.remainingHours }
-                    )
-                ).firstOrNull()
             } else {
-                rawData.tasks.filter { !it.isSubmitted && it.status == TaskStatus.OVERDUE }
-                    .maxByOrNull { it.remainingHours }
+                true
             }
+        }?.let { slot ->
+            todayClasses.firstOrNull {
+                it.dayOfWeek == slot.dayOfWeek && it.periodNumber == slot.periodNumber
+            } ?: toClassCard(slot, rawData.courses, coursesById)
         }
 
-        val latestNotices = rawData.announcements.take(2)
-        val isLoggedIn = storage.isLoggedIn()
-        val currentStudentId = storage.getStudentId()
-        val greeting = if (isLoggedIn && !currentStudentId.isNullOrBlank()) {
-            "${currentStudentId} 同學，你好！"
-        } else {
-            "同學，你好！"
+        val urgentTask = computeUrgentTask(rawData.tasks)?.let { task ->
+            DashboardTaskSummary(
+                id = task.id,
+                courseName = task.courseName,
+                title = task.title,
+                dueDateTime = task.dueDateTime,
+                remainingHours = task.remainingHours,
+                status = task.status,
+                statusLabel = formatTaskStatusLabel(task)
+            )
+        }
+
+        val latestNotices = rawData.announcements
+            .take(2)
+            .map { notice ->
+                DashboardNoticeSummary(
+                    id = notice.id,
+                    courseName = notice.courseName,
+                    title = notice.title,
+                    date = notice.date
+                )
+            }.toImmutableList()
+
+        val isLoggedIn = sessionState is SessionState.Authenticated ||
+            sessionState is SessionState.Refreshing
+        val currentStudentId = when (sessionState) {
+            is SessionState.Authenticated -> sessionState.studentId
+            is SessionState.Refreshing -> sessionState.studentId
+            is SessionState.ReauthRequired -> sessionState.studentId
+            is SessionState.LockedOut -> sessionState.studentId
+            SessionState.LoggedOut, SessionState.Authenticating -> null
+        }
+        val greeting = when {
+            isLoggedIn && !currentStudentId.isNullOrBlank() -> "$currentStudentId 同學，你好！"
+            sessionState is SessionState.ReauthRequired && sessionState.studentId.isNotBlank() ->
+                "${sessionState.studentId} 同學，你好！"
+            else -> "同學，你好！"
         }
 
         return DashboardUiState.Success(
             studentId = currentStudentId,
             isLoggedIn = isLoggedIn,
+            sessionState = sessionState,
             greeting = greeting,
             dateSubtitle = dateSubtitle,
-            nextSlot = nextSlot,
-            todaySlots = todaySlots,
-            timetableSlots = rawData.timetableSlots,
-            courses = rawData.courses,
+            nextClass = nextClass,
+            todayClasses = todayClasses,
+            isScheduleEmpty = rawData.timetableSlots.isEmpty(),
             urgentTask = urgentTask,
             hasTasks = rawData.tasks.isNotEmpty(),
             latestNotices = latestNotices,
             isSyncing = isSyncing
         )
+    }
+
+    private fun toClassCard(
+        slot: TimetableSlot,
+        courses: List<Course>,
+        coursesById: Map<String, Course>
+    ): DashboardClassCard {
+        val period = StandardPeriods.getByPeriodNumber(slot.periodNumber)
+        return DashboardClassCard(
+            dayOfWeek = slot.dayOfWeek,
+            periodNumber = slot.periodNumber,
+            periodLabel = period?.periodCode ?: "${slot.periodNumber}",
+            timeRange = period?.timeRange.orEmpty(),
+            courseId = slot.courseId,
+            courseName = slot.courseName,
+            classroom = slot.classroom,
+            instructor = resolveInstructor(slot, courses, coursesById)
+        )
+    }
+
+    private fun resolveInstructor(
+        slot: TimetableSlot,
+        courses: List<Course>,
+        coursesById: Map<String, Course>
+    ): String {
+        if (slot.instructor.isNotBlank()) return slot.instructor
+        coursesById[slot.courseId]?.instructor?.takeIf { it.isNotBlank() }?.let { return it }
+        if (slot.courseName.isBlank()) return ""
+        return courses.firstOrNull { c ->
+            c.name.isNotBlank() && (c.name.contains(slot.courseName) || slot.courseName.contains(c.name))
+        }?.instructor.orEmpty()
+    }
+
+    private fun parseEndTime(endTimeStr: String): LocalTime {
+        val parts = endTimeStr.split(":")
+        val endHour = (parts.getOrNull(0)?.toIntOrNull() ?: 23).coerceIn(0, 23)
+        val endMinute = (parts.getOrNull(1)?.toIntOrNull() ?: 59).coerceIn(0, 59)
+        return LocalTime.of(endHour, endMinute)
+    }
+
+    private fun computeUrgentTask(tasks: List<TaskItem>): TaskItem? {
+        val activeTasks = tasks.filter { !it.isSubmitted && it.status != TaskStatus.OVERDUE }
+        return if (activeTasks.isNotEmpty()) {
+            activeTasks.sortedWith(
+                compareBy(
+                    { it.status != TaskStatus.URGENT },
+                    { it.status != TaskStatus.WARNING },
+                    { it.remainingHours }
+                )
+            ).firstOrNull()
+        } else {
+            tasks.filter { !it.isSubmitted && it.status == TaskStatus.OVERDUE }
+                .maxByOrNull { it.remainingHours }
+        }
+    }
+
+    private fun formatTaskStatusLabel(task: TaskItem): String {
+        if (task.status == TaskStatus.OVERDUE) return "已逾期"
+        if (task.remainingHours > 0) return "剩 ${task.remainingHours} 小時"
+        return when (task.status) {
+            TaskStatus.OVERDUE -> "已逾期"
+            TaskStatus.URGENT -> "即將截止"
+            TaskStatus.WARNING -> "注意截止"
+            TaskStatus.COMPLETED -> "已完成"
+            TaskStatus.PENDING -> "待繳交"
+        }
     }
 
     fun syncData(onCompleted: ((Result<Unit>) -> Unit)? = null) {
@@ -148,12 +253,16 @@ class DashboardViewModel @Inject constructor(
             _isSyncing.value = true
             try {
                 val result = dataSyncCoordinator.syncAllData()
-                onCompleted?.invoke(result)
+                onCompleted?.invoke(result.map { Unit })
             } catch (e: Exception) {
                 onCompleted?.invoke(Result.failure(e))
             } finally {
                 _isSyncing.value = false
             }
         }
+    }
+
+    private companion object {
+        val WEEKDAY_NAMES = listOf("週一", "週二", "週三", "週四", "週五", "週六", "週日")
     }
 }

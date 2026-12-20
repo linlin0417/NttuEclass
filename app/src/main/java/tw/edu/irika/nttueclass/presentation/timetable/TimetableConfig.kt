@@ -1,8 +1,11 @@
 package tw.edu.irika.nttueclass.presentation.timetable
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import kotlinx.collections.immutable.persistentListOf
 import kotlin.math.abs
 
+@Immutable
 data class CourseColorStyle(
     val backgroundColor: Color,
     val textColor: Color,
@@ -16,7 +19,7 @@ object TimetableColors {
     // =================================================================
     // 普通模式：低飽和度馬卡龍柔和色彩池 (Macaron Pastel Palette)
     // =================================================================
-    private val lightPalette = listOf(
+    private val lightPalette = persistentListOf(
         // 1. 薄荷青
         CourseColorStyle(
             backgroundColor = Color(0xFFE6F4EA),
@@ -86,7 +89,7 @@ object TimetableColors {
     // =================================================================
     // 黑暗模式：高對比純淨黑白灰階（嚴格無彩度雜染，OLED 友善）
     // =================================================================
-    private val darkIndicators = listOf(
+    private val darkIndicators = persistentListOf(
         Color(0xFFEDEDED), // 亮白
         Color(0xFFCCCCCC), // 淺亮灰
         Color(0xFFAAAAAA), // 中灰

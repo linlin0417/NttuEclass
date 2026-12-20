@@ -16,7 +16,7 @@ import tw.edu.irika.nttueclass.data.remote.auth.AuthManager
 import tw.edu.irika.nttueclass.data.remote.client.NttuCookieJar
 import tw.edu.irika.nttueclass.testutil.FakeCourseRepository
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
-import tw.edu.irika.nttueclass.testutil.createFakePrefs
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import javax.inject.Provider
@@ -90,7 +90,8 @@ class AnnouncementRepositoryTest {
             courseDao = createFakeCourseDao(),
             sessionManager = createSessionManager(),
             storage = fakeStorage,
-            courseRepositoryProvider = Provider { fakeCourseRepo }
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
         )
 
         // 1. 未登入狀態 -> 回傳空清單
@@ -112,7 +113,8 @@ class AnnouncementRepositoryTest {
             courseDao = createFakeCourseDao(emptyList()),
             sessionManager = createSessionManager(),
             storage = fakeStorage,
-            courseRepositoryProvider = Provider { fakeCourseRepo }
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
         )
 
         val result = repo.syncAnnouncements()

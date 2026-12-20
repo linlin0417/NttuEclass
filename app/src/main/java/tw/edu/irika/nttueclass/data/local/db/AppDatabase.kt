@@ -9,13 +9,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import tw.edu.irika.nttueclass.data.local.db.dao.AnnouncementDao
 import tw.edu.irika.nttueclass.data.local.db.dao.CourseDao
 import tw.edu.irika.nttueclass.data.local.db.dao.CourseMaterialDao
-import tw.edu.irika.nttueclass.data.local.db.dao.RollCallRecordDao
+import tw.edu.irika.nttueclass.data.local.db.dao.NotifiedEventDao
 import tw.edu.irika.nttueclass.data.local.db.dao.TaskDao
 import tw.edu.irika.nttueclass.data.local.db.dao.TimetableDao
 import tw.edu.irika.nttueclass.data.local.db.entity.AnnouncementEntity
 import tw.edu.irika.nttueclass.data.local.db.entity.CourseEntity
 import tw.edu.irika.nttueclass.data.local.db.entity.CourseMaterialEntity
-import tw.edu.irika.nttueclass.data.local.db.entity.RollCallRecordEntity
+import tw.edu.irika.nttueclass.data.local.db.entity.NotifiedEventEntity
 import tw.edu.irika.nttueclass.data.local.db.entity.TaskEntity
 import tw.edu.irika.nttueclass.data.local.db.entity.TimetableSlotEntity
 
@@ -25,10 +25,10 @@ import tw.edu.irika.nttueclass.data.local.db.entity.TimetableSlotEntity
         TimetableSlotEntity::class,
         AnnouncementEntity::class,
         TaskEntity::class,
-        RollCallRecordEntity::class,
-        CourseMaterialEntity::class
+        CourseMaterialEntity::class,
+        NotifiedEventEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -36,8 +36,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun timetableDao(): TimetableDao
     abstract fun announcementDao(): AnnouncementDao
     abstract fun taskDao(): TaskDao
-    abstract fun rollCallRecordDao(): RollCallRecordDao
     abstract fun courseMaterialDao(): CourseMaterialDao
+    abstract fun notifiedEventDao(): NotifiedEventDao
 
     companion object {
         @Volatile
@@ -52,6 +52,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `roll_call_records`")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notified_events` (
+                        `eventKey` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `notifiedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`eventKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("ALTER TABLE `courses` ADD COLUMN `isManual` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `timetable_slots` ADD COLUMN `isManual` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `announcements` ADD COLUMN `url` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `announcements` ADD COLUMN `content` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `announcements` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `announcements` ADD COLUMN `isRead` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `content` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -59,7 +83,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "nttu_eclass.db"
                 )
-                    .addMigrations(MIGRATION_5_6)
+                    .addMigrations(MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance

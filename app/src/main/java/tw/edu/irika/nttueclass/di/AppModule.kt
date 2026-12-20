@@ -10,7 +10,7 @@ import tw.edu.irika.nttueclass.data.local.db.AppDatabase
 import tw.edu.irika.nttueclass.data.local.db.dao.AnnouncementDao
 import tw.edu.irika.nttueclass.data.local.db.dao.CourseDao
 import tw.edu.irika.nttueclass.data.local.db.dao.CourseMaterialDao
-import tw.edu.irika.nttueclass.data.local.db.dao.RollCallRecordDao
+import tw.edu.irika.nttueclass.data.local.db.dao.NotifiedEventDao
 import tw.edu.irika.nttueclass.data.local.db.dao.TaskDao
 import tw.edu.irika.nttueclass.data.local.db.dao.TimetableDao
 import javax.inject.Singleton
@@ -47,5 +47,5 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideRollCallRecordDao(database: AppDatabase): RollCallRecordDao = database.rollCallRecordDao()
+    fun provideNotifiedEventDao(database: AppDatabase): NotifiedEventDao = database.notifiedEventDao()
 }

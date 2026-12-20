@@ -15,7 +15,9 @@ import tw.edu.irika.nttueclass.data.remote.auth.AuthManager
 import tw.edu.irika.nttueclass.data.remote.client.NttuCookieJar
 import tw.edu.irika.nttueclass.domain.model.CourseMaterial
 import tw.edu.irika.nttueclass.domain.model.MaterialType
+import tw.edu.irika.nttueclass.testutil.FakeAuthSessionManager
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 import tw.edu.irika.nttueclass.testutil.createFakePrefs
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
@@ -69,7 +71,9 @@ class CourseMaterialRepositoryTest {
             client = OkHttpClient(),
             cookieJar = NttuCookieJar(),
             storage = fakeStorage,
-            authManager = authManager
+            authManager = authManager,
+            authSessionManager = FakeAuthSessionManager(),
+            dispatchers = TestDispatcherProvider()
         )
     }
 
@@ -91,7 +95,7 @@ class CourseMaterialRepositoryTest {
             courseMaterialDao = createFakeMaterialDao(materials),
             sessionManager = createSessionManager(),
             storage = fakeStorage,
-            client = OkHttpClient()
+            dispatchers = TestDispatcherProvider()
         )
 
         // 1. 未登入狀態 -> 回傳空清單
@@ -114,7 +118,7 @@ class CourseMaterialRepositoryTest {
             courseMaterialDao = createFakeMaterialDao(materials),
             sessionManager = createSessionManager(),
             storage = fakeStorage,
-            client = OkHttpClient()
+            dispatchers = TestDispatcherProvider()
         )
 
         val newMaterial = CourseMaterial(

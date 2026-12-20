@@ -18,8 +18,13 @@ object BillingModule {
     @Singleton
     fun provideBillingManager(
         @ApplicationContext context: Context,
-        storage: SecureCredentialStorage
+        storage: SecureCredentialStorage,
+        dispatchers: DispatcherProvider
     ): BillingManager {
-        return BillingManager(context, storage)
+        return BillingManager(
+            context = context,
+            storage = storage,
+            dispatchers = dispatchers
+        )
     }
 }

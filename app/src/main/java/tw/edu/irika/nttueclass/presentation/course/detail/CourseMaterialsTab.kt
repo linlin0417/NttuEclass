@@ -44,7 +44,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -63,9 +62,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableMap
 import tw.edu.irika.nttueclass.domain.model.CourseMaterial
 import tw.edu.irika.nttueclass.domain.model.MaterialDownloadStatus
 import tw.edu.irika.nttueclass.domain.model.MaterialType
+import tw.edu.irika.nttueclass.ui.motion.SmoothLinearProgressIndicator
+import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
+
+private val ALL_MATERIAL_TYPES: List<MaterialType> = MaterialType.entries
 
 /**
  * 檔案類型識別圖示與色彩徽章
@@ -97,7 +102,7 @@ fun FileTypeBadge(
         Box(contentAlignment = Alignment.Center) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = extension.ifBlank { type.displayName },
                 tint = iconColor,
                 modifier = Modifier.size(24.dp)
             )
@@ -136,7 +141,7 @@ fun ChapterSectionHeader(
 }
 
 /**
- * 個別教材卡片 (色彩識別、進度條、一鍵開啟)
+ * 個別教材卡片 (色彩識別、平滑進度條、一鍵開啟)
  */
 @Composable
 fun MaterialItemCard(
@@ -165,12 +170,10 @@ fun MaterialItemCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 依檔案類型呈現色彩圖示
                 FileTypeBadge(type = material.type, extension = material.fileExtension)
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                // 教材資訊
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = material.title,
@@ -203,14 +206,14 @@ fun MaterialItemCard(
                         }
                         if (isDownloaded) {
                             Surface(
-                                color = Color(0xFF2E7D32).copy(alpha = 0.15f),
+                                color = StatusSuccess.copy(alpha = 0.15f),
                                 shape = RoundedCornerShape(4.dp)
                             ) {
                                 Text(
                                     text = "已下載",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF2E7D32),
+                                    color = StatusSuccess,
                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                 )
                             }
@@ -218,7 +221,6 @@ fun MaterialItemCard(
                     }
                 }
 
-                // 更多動作選單 (重新下載 / 刪除)
                 if (isDownloaded || material.id.startsWith("custom_")) {
                     Box {
                         IconButton(onClick = { showMenu = true }) {
@@ -243,7 +245,13 @@ fun MaterialItemCard(
                                         showMenu = false
                                         onDelete()
                                     },
-                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) }
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 )
                             }
                             if (material.id.startsWith("custom_")) {
@@ -253,7 +261,13 @@ fun MaterialItemCard(
                                         showMenu = false
                                         onDeleteCustom?.invoke() ?: onDelete()
                                     },
-                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) }
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -261,21 +275,31 @@ fun MaterialItemCard(
                 }
             }
 
-            // 下載中即時進度條
             if (isDownloading) {
                 Spacer(modifier = Modifier.height(10.dp))
-                val progress = downloadProgress ?: 0f
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                val progress = (downloadProgress ?: 0f).coerceIn(0f, 1f)
+                SmoothLinearProgressIndicator(
+                    progress = progress,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("正在下載...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "正在下載...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "${(progress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             } else {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -315,11 +339,11 @@ fun MaterialItemCard(
 }
 
 /**
- * 核心教材專區清單內容 (依章節分組 + 搜尋 + 類型篩選)
+ * 核心教材專區清單內容 (章節分組由 ViewModel 預先計算，此處僅負責渲染)
  */
 @Composable
 fun CourseMaterialsTabContent(
-    filteredMaterials: List<CourseMaterial>,
+    groupedMaterials: ImmutableMap<String, ImmutableList<CourseMaterial>>,
     hasAnyMaterials: Boolean,
     searchQuery: String,
     onSearchChange: (String) -> Unit,
@@ -327,14 +351,13 @@ fun CourseMaterialsTabContent(
     onTypeFilterSelect: (MaterialType?) -> Unit,
     showOnlyDownloaded: Boolean,
     onToggleOnlyDownloaded: () -> Unit,
-    downloadProgressMap: Map<String, Float>,
+    downloadProgressMap: ImmutableMap<String, Float>,
     onDownloadMaterial: (CourseMaterial) -> Unit,
     onOpenMaterial: (CourseMaterial) -> Unit,
     onDeleteLocalFile: (CourseMaterial) -> Unit,
     onDeleteCustomMaterial: ((CourseMaterial) -> Unit)? = null,
     onSync: () -> Unit,
-    onOpenLogin: () -> Unit,
-    isLoggedIn: Boolean,
+    isManualCourse: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -342,7 +365,6 @@ fun CourseMaterialsTabContent(
             .fillMaxSize()
             .padding(horizontal = 16.dp)
     ) {
-        // 搜尋欄位
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchChange,
@@ -368,43 +390,53 @@ fun CourseMaterialsTabContent(
             )
         )
 
-        // 類型篩選 Chip (橫向捲動)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(bottom = 8.dp)
         ) {
-            item {
+            item(key = "filter_all", contentType = "filter_chip") {
                 FilterChip(
                     selected = selectedTypeFilter == null && !showOnlyDownloaded,
                     onClick = {
                         onTypeFilterSelect(null)
                         if (showOnlyDownloaded) onToggleOnlyDownloaded()
                     },
-                    label = { Text("全部") }
+                    label = { Text("全部") },
+                    modifier = Modifier.animateItem()
                 )
             }
-            item {
+            item(key = "filter_downloaded", contentType = "filter_chip") {
                 FilterChip(
                     selected = showOnlyDownloaded,
                     onClick = onToggleOnlyDownloaded,
                     leadingIcon = {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                     },
-                    label = { Text("已下載") }
+                    label = { Text("已下載") },
+                    modifier = Modifier.animateItem()
                 )
             }
-            items(listOf(MaterialType.PDF, MaterialType.SLIDES, MaterialType.DOCUMENT, MaterialType.ARCHIVE, MaterialType.VIDEO)) { type ->
+            items(
+                items = ALL_MATERIAL_TYPES,
+                key = { "type_${it.name}" },
+                contentType = { "filter_chip" }
+            ) { type ->
                 FilterChip(
                     selected = selectedTypeFilter == type,
                     onClick = {
                         onTypeFilterSelect(if (selectedTypeFilter == type) null else type)
                     },
-                    label = { Text(type.displayName) }
+                    label = { Text(type.displayName) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
 
-        if (filteredMaterials.isEmpty()) {
+        if (groupedMaterials.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -430,15 +462,17 @@ fun CourseMaterialsTabContent(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (hasAnyMaterials) "請嘗試更換關鍵字或取消類型篩選。"
-                        else if (isLoggedIn) "學校 eClass 伺服器可能尚未上傳本門課教材，或可點擊下方同步刷新。"
-                        else "請先登入學號以載入該課程的最新教材與講義檔案。",
+                        text = when {
+                            hasAnyMaterials -> "請嘗試更換關鍵字或取消類型篩選。"
+                            isManualCourse -> "可點擊右下角按鈕手動新增教材或筆記連結。"
+                            else -> "學校 eClass 伺服器可能尚未上傳本門課教材，或可點擊下方同步刷新。"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    if (isLoggedIn) {
+                    if (!isManualCourse) {
+                        Spacer(modifier = Modifier.height(20.dp))
                         Button(
                             onClick = onSync,
                             shape = RoundedCornerShape(10.dp)
@@ -447,42 +481,36 @@ fun CourseMaterialsTabContent(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("立即從 eClass 同步教材", fontWeight = FontWeight.Bold)
                         }
-                    } else {
-                        Button(
-                            onClick = onOpenLogin,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("登入帳號載入教材", fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
             }
         } else {
-            // 依章節分組
-            val grouped = remember(filteredMaterials) {
-                filteredMaterials.groupBy { it.chapterName.ifBlank { "一般講義與課程資源" } }
-            }
-
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 80.dp)
+                contentPadding = PaddingValues(bottom = 88.dp)
             ) {
-                grouped.forEach { (chapterTitle, chapterMaterials) ->
-                    item {
+                groupedMaterials.forEach { (chapterTitle, chapterMaterials) ->
+                    item(key = "chapter_$chapterTitle", contentType = "chapter_header") {
                         ChapterSectionHeader(
                             title = chapterTitle,
-                            count = chapterMaterials.size
+                            count = chapterMaterials.size,
+                            modifier = Modifier.animateItem()
                         )
                     }
-                    items(chapterMaterials, key = { it.id }) { material ->
+                    items(
+                        items = chapterMaterials,
+                        key = { it.id },
+                        contentType = { "material" }
+                    ) { material ->
                         MaterialItemCard(
                             material = material,
                             downloadProgress = downloadProgressMap[material.id],
                             onDownload = { onDownloadMaterial(material) },
                             onOpen = { onOpenMaterial(material) },
                             onDelete = { onDeleteLocalFile(material) },
-                            onDeleteCustom = { onDeleteCustomMaterial?.invoke(material) }
+                            onDeleteCustom = { onDeleteCustomMaterial?.invoke(material) },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }

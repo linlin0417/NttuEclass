@@ -1,6 +1,7 @@
 package tw.edu.irika.nttueclass.presentation.dashboard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,155 +17,181 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.viewmodel.compose.viewModel
-import tw.edu.irika.nttueclass.domain.model.Announcement
-import tw.edu.irika.nttueclass.domain.model.StandardPeriods
-import tw.edu.irika.nttueclass.domain.model.TaskItem
-import tw.edu.irika.nttueclass.domain.model.TaskStatus
-import tw.edu.irika.nttueclass.domain.model.TimetableSlot
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.collections.immutable.ImmutableList
+import tw.edu.irika.nttueclass.domain.auth.SessionState
+import tw.edu.irika.nttueclass.domain.model.TaskStatus
+import tw.edu.irika.nttueclass.ui.motion.DashboardSkeleton
+import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
+import tw.edu.irika.nttueclass.ui.motion.pressScaleFeedback
 import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
 import tw.edu.irika.nttueclass.ui.theme.StatusWarning
 
+private const val COURSES_ANNOUNCEMENTS_TAB = 1
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
-    viewModel: DashboardViewModel = hiltViewModel(),
     onNavigateToTimetable: () -> Unit,
     onNavigateToTasks: () -> Unit,
-    onNavigateToCourses: () -> Unit,
-    onOpenPass: () -> Unit,
-    onSync: () -> Unit,
-    modifier: Modifier = Modifier
+    onNavigateToCourses: (initialTab: Int) -> Unit,
+    onNavigateToPass: () -> Unit,
+    onOpenLogin: () -> Unit,
+    isSyncing: Boolean = false,
+    onSync: () -> Unit = {},
+    viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    when (val state = uiState) {
-        is DashboardUiState.Loading -> {
-            Box(
-                modifier = modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
+    MotionStateContent(
+        targetState = uiState,
+        contentKey = { it::class },
+        label = "DashboardStateContent"
+    ) { state ->
+        when (state) {
+            is DashboardUiState.Loading -> {
+                DashboardSkeleton()
             }
-        }
-        is DashboardUiState.Error -> {
-            Box(
-                modifier = modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (state.canRetry) {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(onClick = onSync) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("重試載入")
+
+            is DashboardUiState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (state.canRetry) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(onClick = onSync) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("重試載入")
+                            }
                         }
                     }
                 }
             }
-        }
-        is DashboardUiState.Success -> {
-            LazyColumn(
-                modifier = modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                item(key = "top_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(4.dp)) }
 
-                // 1. 歡迎與學期真實資訊
-                item(key = "header", contentType = "header") {
-                    HeaderSection(
-                        greeting = state.greeting,
-                        subtitle = state.dateSubtitle
-                    )
+            is DashboardUiState.Success -> {
+                val refreshing = isSyncing || state.isSyncing
+
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = onSync,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        item(key = "top_spacer", contentType = "spacer") {
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+
+                        item(key = "header", contentType = "header") {
+                            HeaderSection(
+                                greeting = state.greeting,
+                                subtitle = state.dateSubtitle
+                            )
+                        }
+
+                        if (state.sessionState is SessionState.LoggedOut) {
+                            item(key = "login_cta", contentType = "cta_card") {
+                                LoginCtaCard(
+                                    onOpenLogin = onOpenLogin,
+                                    modifier = Modifier.animateItem()
+                                )
+                            }
+                        }
+
+                        item(key = "next_class", contentType = "card") {
+                            NextClassCard(
+                                nextClass = state.nextClass,
+                                hasClassesToday = state.todayClasses.isNotEmpty(),
+                                isScheduleEmpty = state.isScheduleEmpty,
+                                onClick = onNavigateToTimetable,
+                                modifier = Modifier.animateItem()
+                            )
+                        }
+
+                        item(key = "pass_banner", contentType = "banner") {
+                            NttuPassBanner(
+                                onOpenPass = onNavigateToPass,
+                                modifier = Modifier.animateItem()
+                            )
+                        }
+
+                        item(key = "urgent_tasks", contentType = "card") {
+                            UrgentTasksCard(
+                                urgentTask = state.urgentTask,
+                                hasTasks = state.hasTasks,
+                                onClick = onNavigateToTasks,
+                                modifier = Modifier.animateItem()
+                            )
+                        }
+
+                        item(key = "latest_notices", contentType = "card") {
+                            LatestNoticesCard(
+                                notices = state.latestNotices,
+                                onClick = { onNavigateToCourses(COURSES_ANNOUNCEMENTS_TAB) },
+                                modifier = Modifier.animateItem()
+                            )
+                        }
+
+                        item(key = "bottom_spacer", contentType = "spacer") {
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    }
                 }
-
-                // 2. 下一堂課指引卡片 (動態計算真實課堂)
-                item(key = "next_class", contentType = "card") {
-                    NextClassCard(
-                        slot = state.nextSlot,
-                        courses = state.courses,
-                        hasClassesToday = state.todaySlots.isNotEmpty(),
-                        isScheduleEmpty = state.timetableSlots.isEmpty(),
-                        onClick = onNavigateToTimetable
-                    )
-                }
-
-                // 3. NttuEPass 校園通行快捷卡
-                item(key = "pass_banner", contentType = "banner") {
-                    NttuPassBanner(onOpenPass = onOpenPass)
-                }
-
-                // 4. 即將截止作業/測驗預警 (真實待辦)
-                item(key = "urgent_tasks", contentType = "card") {
-                    UrgentTasksCard(
-                        urgentTask = state.urgentTask,
-                        hasTasks = state.hasTasks,
-                        onClick = onNavigateToTasks
-                    )
-                }
-
-                // 5. 最新課程公告 (真實公告)
-                item(key = "latest_notices", contentType = "card") {
-                    LatestNoticesCard(
-                        notices = state.latestNotices,
-                        onClick = onNavigateToCourses
-                    )
-                }
-
-                item(key = "bottom_spacer", contentType = "spacer") { Spacer(modifier = Modifier.height(16.dp)) }
             }
         }
     }
@@ -192,16 +219,86 @@ private fun HeaderSection(
 }
 
 @Composable
+private fun LoginCtaCard(
+    onOpenLogin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Card(
+        onClick = onOpenLogin,
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScaleFeedback(interactionSource),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Login,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "登入臺東大學網路學園",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = "同步個人課表、作業預警與最新課程公告",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+    }
+}
+
+@Composable
 private fun NextClassCard(
-    slot: TimetableSlot?,
-    courses: List<tw.edu.irika.nttueclass.domain.model.Course> = emptyList(),
+    nextClass: DashboardClassCard?,
     hasClassesToday: Boolean,
     isScheduleEmpty: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScaleFeedback(interactionSource),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -211,24 +308,7 @@ private fun NextClassCard(
         Column(modifier = Modifier.padding(18.dp)) {
             when {
                 isScheduleEmpty -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "個人課表",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+                    StatusChip(label = "個人課表", highlighted = false)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "尚未同步個人課表",
@@ -243,25 +323,9 @@ private fun NextClassCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
                 !hasClassesToday -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "今日課堂",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+                    StatusChip(label = "今日課堂", highlighted = false)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "今日無課堂安排",
@@ -276,25 +340,9 @@ private fun NextClassCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                slot == null -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "今日課堂",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+
+                nextClass == null -> {
+                    StatusChip(label = "今日課堂", highlighted = false)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "今日課程已全部結束",
@@ -309,31 +357,20 @@ private fun NextClassCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                else -> {
-                    val period = StandardPeriods.getByPeriodNumber(slot.periodNumber)
-                    val periodLabel = period?.periodCode ?: "${slot.periodNumber}"
-                    val timeRange = if (period != null) "${period.startTime} ~ ${period.endTime}" else ""
 
+                else -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
+                        StatusChip(
+                            label = "下一堂課 · 第 ${nextClass.periodLabel} 節",
+                            highlighted = true
+                        )
+                        if (nextClass.timeRange.isNotBlank()) {
                             Text(
-                                text = "下一堂課 · 第 $periodLabel 節",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        if (timeRange.isNotBlank()) {
-                            Text(
-                                text = timeRange,
+                                text = nextClass.timeRange,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -344,7 +381,7 @@ private fun NextClassCard(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = slot.courseName,
+                        text = nextClass.courseName,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -363,18 +400,13 @@ private fun NextClassCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = slot.classroom,
+                            text = nextClass.classroom.ifBlank { "未指定教室" },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val teacher = slot.instructor.ifBlank {
-                            courses.firstOrNull { c ->
-                                c.id == slot.courseId || c.name.contains(slot.courseName) || slot.courseName.contains(c.name)
-                            }?.instructor.orEmpty()
-                        }
-                        if (teacher.isNotBlank()) {
+                        if (nextClass.instructor.isNotBlank()) {
                             Spacer(modifier = Modifier.width(16.dp))
                             Icon(
                                 imageVector = Icons.Default.Person,
@@ -384,7 +416,7 @@ private fun NextClassCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = teacher,
+                                text = nextClass.instructor,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -399,10 +431,44 @@ private fun NextClassCard(
 }
 
 @Composable
-private fun NttuPassBanner(onOpenPass: () -> Unit) {
+private fun StatusChip(
+    label: String,
+    highlighted: Boolean
+) {
+    Surface(
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun NttuPassBanner(
+    onOpenPass: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
     OutlinedCard(
         onClick = onOpenPass,
-        modifier = Modifier.fillMaxWidth(),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScaleFeedback(interactionSource),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.outlinedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -456,13 +522,18 @@ private fun NttuPassBanner(onOpenPass: () -> Unit) {
 
 @Composable
 private fun UrgentTasksCard(
-    urgentTask: TaskItem?,
+    urgentTask: DashboardTaskSummary?,
     hasTasks: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScaleFeedback(interactionSource),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -499,71 +570,71 @@ private fun UrgentTasksCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (!hasTasks) {
-                Text(
-                    text = "目前無待辦作業或測驗，點擊查看全部或同步學校學園資料。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else if (urgentTask == null) {
-                Text(
-                    text = "太棒了！所有作業與測驗皆已完成，目前無待繳項目。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+            when {
+                !hasTasks -> {
+                    Text(
+                        text = "目前無待辦作業或測驗，點擊查看全部或同步學校學園資料。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                urgentTask == null -> {
+                    Text(
+                        text = "太棒了！所有作業與測驗皆已完成，目前無待繳項目。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                else -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = urgentTask.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${urgentTask.courseName} · ${urgentTask.dueDateTime}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        val statusColor = when (urgentTask.status) {
-                            TaskStatus.OVERDUE -> MaterialTheme.colorScheme.error
-                            TaskStatus.URGENT -> StatusUrgent
-                            TaskStatus.WARNING -> StatusWarning
-                            else -> MaterialTheme.colorScheme.primary
-                        }
-                        val statusLabel = when (urgentTask.status) {
-                            TaskStatus.OVERDUE -> "已逾期"
-                            TaskStatus.URGENT -> "即將截止"
-                            TaskStatus.WARNING -> "注意截止"
-                            TaskStatus.COMPLETED -> "已完成"
-                            TaskStatus.PENDING -> "待繳交"
-                        }
-                        Surface(
-                            color = statusColor.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(6.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = if (urgentTask.status == TaskStatus.OVERDUE) "已逾期" else if (urgentTask.remainingHours > 0) "剩 ${urgentTask.remainingHours} 小時" else statusLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = statusColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = urgentTask.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${urgentTask.courseName} · ${urgentTask.dueDateTime}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            val statusColor = when (urgentTask.status) {
+                                TaskStatus.OVERDUE -> MaterialTheme.colorScheme.error
+                                TaskStatus.URGENT -> StatusUrgent
+                                TaskStatus.WARNING -> StatusWarning
+                                TaskStatus.COMPLETED, TaskStatus.PENDING -> MaterialTheme.colorScheme.primary
+                            }
+                            Surface(
+                                color = statusColor.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = urgentTask.statusLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -574,12 +645,17 @@ private fun UrgentTasksCard(
 
 @Composable
 private fun LatestNoticesCard(
-    notices: List<Announcement>,
-    onClick: () -> Unit
+    notices: ImmutableList<DashboardNoticeSummary>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        interactionSource = interactionSource,
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScaleFeedback(interactionSource),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -625,11 +701,7 @@ private fun LatestNoticesCard(
             } else {
                 notices.forEachIndexed { index, notice ->
                     if (index > 0) Spacer(modifier = Modifier.height(8.dp))
-                    NoticeItem(
-                        course = notice.courseName,
-                        title = notice.title,
-                        date = notice.date
-                    )
+                    NoticeItem(notice = notice)
                 }
             }
         }
@@ -637,14 +709,14 @@ private fun LatestNoticesCard(
 }
 
 @Composable
-private fun NoticeItem(course: String, title: String, date: String) {
+private fun NoticeItem(notice: DashboardNoticeSummary) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = course,
+                text = notice.courseName,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
@@ -652,15 +724,16 @@ private fun NoticeItem(course: String, title: String, date: String) {
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = date,
+                text = notice.date,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = title,
+            text = notice.title,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,

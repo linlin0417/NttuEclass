@@ -15,6 +15,7 @@ import tw.edu.irika.nttueclass.testutil.FakeCourseRepository
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
 import tw.edu.irika.nttueclass.testutil.FakeTaskRepository
 import tw.edu.irika.nttueclass.testutil.FakeTimetableRepository
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 
@@ -31,6 +32,8 @@ class DataSyncCoordinatorTest {
     private var announcementDeleteCalls = 0
     private var taskDeleteCalls = 0
     private var materialDeleteCalls = 0
+    private var reminderCancelCalls = 0
+    private var reminderRescheduleCalls = 0
 
     private fun createFakeContext(): Context {
         return tw.edu.irika.nttueclass.testutil.FakeContext()
@@ -94,7 +97,10 @@ class DataSyncCoordinatorTest {
             announcementDao = createFakeAnnouncementDao(),
             taskDao = createFakeTaskDao(),
             courseMaterialDao = createFakeMaterialDao(),
-            storage = fakeStorage
+            storage = fakeStorage,
+            dispatchers = TestDispatcherProvider(),
+            onRescheduleReminders = { reminderRescheduleCalls++ },
+            onCancelReminders = { reminderCancelCalls++ }
         )
     }
 
@@ -109,6 +115,8 @@ class DataSyncCoordinatorTest {
         val result = coordinator.syncAllData()
 
         assertTrue(result.isSuccess)
+        assertTrue(result.getOrThrow().refreshedTimetable)
+        assertEquals(1, reminderRescheduleCalls)
         assertTrue(fakeStorage.getLastSyncTimestamp() > 0L)
     }
 
@@ -136,5 +144,6 @@ class DataSyncCoordinatorTest {
         assertEquals(1, announcementDeleteCalls)
         assertEquals(1, taskDeleteCalls)
         assertEquals(1, materialDeleteCalls)
+        assertEquals(1, reminderCancelCalls)
     }
 }

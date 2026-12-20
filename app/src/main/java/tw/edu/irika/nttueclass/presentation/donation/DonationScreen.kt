@@ -1,11 +1,11 @@
 package tw.edu.irika.nttueclass.presentation.donation
 
 import android.app.Activity
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,9 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Coffee
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalActivity
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
@@ -33,16 +33,24 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,192 +59,277 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.data.remote.billing.BillingProducts
 import tw.edu.irika.nttueclass.pass.crypto.DonationData
-import tw.edu.irika.nttueclass.pass.crypto.DonationIntegerHelper
-import androidx.hilt.navigation.compose.hiltViewModel
+import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DonationScreen(
+    onNavigateBack: () -> Unit = {},
     viewModel: DonationViewModel = hiltViewModel(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
-    when (val state = uiState) {
-        is DonationUiState.Loading -> {
-            Box(
-                modifier = modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-        }
-        is DonationUiState.Error -> {
-            Box(
-                modifier = modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = state.message, color = MaterialTheme.colorScheme.error)
-            }
-        }
-        is DonationUiState.Success -> {
-            val isConnected = state.isConnected
-            val donationData = state.donationData
-            val donationInteger = state.donationInteger
-            val statusMessage = state.statusMessage
-
-            LazyColumn(
-                modifier = modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                item { Spacer(modifier = Modifier.height(4.dp)) }
-
-                // 標題與簡介
-                item {
-                    DonationHeader(isConnected = isConnected)
-                }
-
-                // 當前贊助整數與徽章狀態卡片 (Live Status)
-                item {
-                    LiveDonationStatusCard(
-                        donationData = donationData,
-                        donationInteger = donationInteger,
-                        statusMessage = statusMessage
-                    )
-                }
-
-                // 月贊助訂閱 (強調卡片)
-                item {
+    Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
                     Text(
-                        text = "月度守護者訂閱 (Monthly Supporter)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "贊助支持",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
                     )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        modifier = modifier
+    ) { innerPadding ->
+        MotionStateContent(
+            targetState = uiState,
+            contentKey = { it::class },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) { state ->
+            when (state) {
+                is DonationUiState.Loading -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
                 }
 
-                item {
-                    MonthlySubscriptionCard(
-                        title = "初階校園守護者",
-                        desc = "點亮校園 Pass 初階金色徽章，贊助伺服器運算",
-                        price = "NT$ 50 / 月",
-                        isCurrentTier = donationData.tier == 1,
-                        onSubscribe = {
-                            activity?.let {
-                                viewModel.launchPurchase(it, BillingProducts.SUB_MONTHLY_BASIC, isSubscription = true)
+                is DonationUiState.Error -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = state.message,
+                                color = MaterialTheme.colorScheme.error,
+                                textAlign = TextAlign.Center
+                            )
+                            if (state.canRetry) {
+                                Button(onClick = viewModel::retryConnection) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("重試連線")
+                                }
                             }
                         }
-                    )
+                    }
                 }
 
-                item {
-                    MonthlySubscriptionCard(
-                        title = "核心領航者月贊助",
-                        desc = "點亮頂級動態榮譽徽章，全方位支持開源開發",
-                        price = "NT$ 120 / 月",
-                        isCurrentTier = donationData.tier == 2,
-                        onSubscribe = {
-                            activity?.let {
-                                viewModel.launchPurchase(it, BillingProducts.SUB_MONTHLY_PRO, isSubscription = true)
-                            }
+                is DonationUiState.Success -> {
+                    val donationData = state.donationData
+                    val prices = state.productPrices
+
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item(key = "header", contentType = "header") {
+                            DonationHeader(isConnected = state.isConnected)
                         }
-                    )
-                }
 
-                // 單次自由贊助項目 (消耗型 Tip Jar)
-                item {
-                    Text(
-                        text = "單次自由贊助 (Tip Jar)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                item {
-                    TipOptionCard(
-                        icon = Icons.Default.LocalActivity,
-                        title = "請作者打一道 maimai / 冰美式",
-                        desc = "累計次數寫入贊助整數 (已累計 ${donationData.coffeeCount} 次)",
-                        price = "NT$ 40",
-                        onPurchase = {
-                            activity?.let {
-                                viewModel.launchPurchase(it, BillingProducts.COFFEE_SMALL)
-                            }
+                        item(key = "status_card", contentType = "status") {
+                            LiveDonationStatusCard(
+                                donationData = donationData,
+                                badges = state.badges,
+                                donationInteger = state.donationInteger,
+                                statusMessage = state.statusMessage
+                            )
                         }
-                    )
-                }
 
-                item {
-                    TipOptionCard(
-                        icon = Icons.Default.Coffee,
-                        title = "請作者喝一杯大杯拿鐵",
-                        desc = "熬夜解析學園系統改版之精神食糧",
-                        price = "NT$ 75",
-                        onPurchase = {
-                            activity?.let {
-                                viewModel.launchPurchase(it, BillingProducts.COFFEE_MEDIUM)
-                            }
+                        item(key = "section_sub", contentType = "section_title") {
+                            Text(
+                                text = "月度守護者訂閱 (Monthly Supporter)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                    )
-                }
 
-                item {
-                    TipOptionCard(
-                        icon = Icons.Default.Restaurant,
-                        title = "請作者吃一頓澎湃晚餐",
-                        desc = "爆肝修復與維護之最高能量補給",
-                        price = "NT$ 150",
-                        onPurchase = {
-                            activity?.let {
-                                viewModel.launchPurchase(it, BillingProducts.DINNER_LARGE)
-                            }
+                        item(key = "sub_basic", contentType = "subscription") {
+                            val formatted = prices[BillingProducts.SUB_MONTHLY_BASIC]
+                            MonthlySubscriptionCard(
+                                title = "初階校園守護者",
+                                desc = "點亮校園 Pass 初階金色徽章，贊助伺服器運算",
+                                priceLabel = formatted?.let { "$it / 月" } ?: "目前無法載入價格",
+                                isPriceLoaded = formatted != null && state.isConnected,
+                                isCurrentTier = donationData.tier == 1,
+                                onSubscribe = {
+                                    activity?.let {
+                                        viewModel.launchPurchase(
+                                            it,
+                                            BillingProducts.SUB_MONTHLY_BASIC,
+                                            isSubscription = true
+                                        )
+                                    }
+                                }
+                            )
                         }
-                    )
-                }
 
-                // 永久榮譽贊助徽章 (非消耗型)
-                item {
-                    Text(
-                        text = "永久榮譽專屬徽章",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                item {
-                    PermanentBadgeCard(
-                        isUnlocked = donationData.isFounder || donationData.isLifetime,
-                        onUnlock = {
-                            activity?.let {
-                                viewModel.launchPurchase(it, BillingProducts.GOLD_SUPPORTER)
-                            }
+                        item(key = "sub_pro", contentType = "subscription") {
+                            val formatted = prices[BillingProducts.SUB_MONTHLY_PRO]
+                            MonthlySubscriptionCard(
+                                title = "核心領航者月贊助",
+                                desc = "點亮頂級動態榮譽徽章，全方位支持開源開發",
+                                priceLabel = formatted?.let { "$it / 月" } ?: "目前無法載入價格",
+                                isPriceLoaded = formatted != null && state.isConnected,
+                                isCurrentTier = donationData.tier == 2,
+                                onSubscribe = {
+                                    activity?.let {
+                                        viewModel.launchPurchase(
+                                            it,
+                                            BillingProducts.SUB_MONTHLY_PRO,
+                                            isSubscription = true
+                                        )
+                                    }
+                                }
+                            )
                         }
-                    )
-                }
 
-                // 贊助整數與防退款安全機制卡片
-                item {
-                    DonationSecurityCard(
-                        onRevalidate = {
-                            viewModel.revalidatePurchases { success, msg ->
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            }
+                        item(key = "section_tip", contentType = "section_title") {
+                            Text(
+                                text = "單次自由贊助 (Tip Jar)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                    )
-                }
 
-                item { Spacer(modifier = Modifier.height(16.dp)) }
+                        item(key = "tip_small", contentType = "tip") {
+                            val formatted = prices[BillingProducts.COFFEE_SMALL]
+                            TipOptionCard(
+                                icon = Icons.Default.LocalActivity,
+                                title = "請作者打一道 maimai / 冰美式",
+                                desc = "累計次數寫入贊助整數 (已累計 ${donationData.coffeeCount} 次)",
+                                priceLabel = formatted ?: "無法載入",
+                                enabled = formatted != null && state.isConnected,
+                                onPurchase = {
+                                    activity?.let {
+                                        viewModel.launchPurchase(it, BillingProducts.COFFEE_SMALL)
+                                    }
+                                }
+                            )
+                        }
+
+                        item(key = "tip_medium", contentType = "tip") {
+                            val formatted = prices[BillingProducts.COFFEE_MEDIUM]
+                            TipOptionCard(
+                                icon = Icons.Default.Coffee,
+                                title = "請作者喝一杯大杯拿鐵",
+                                desc = "熬夜解析學園系統改版之精神食糧",
+                                priceLabel = formatted ?: "無法載入",
+                                enabled = formatted != null && state.isConnected,
+                                onPurchase = {
+                                    activity?.let {
+                                        viewModel.launchPurchase(it, BillingProducts.COFFEE_MEDIUM)
+                                    }
+                                }
+                            )
+                        }
+
+                        item(key = "tip_large", contentType = "tip") {
+                            val formatted = prices[BillingProducts.DINNER_LARGE]
+                            TipOptionCard(
+                                icon = Icons.Default.Restaurant,
+                                title = "請作者吃一頓澎湃晚餐",
+                                desc = "爆肝修復與維護之最高能量補給",
+                                priceLabel = formatted ?: "無法載入",
+                                enabled = formatted != null && state.isConnected,
+                                onPurchase = {
+                                    activity?.let {
+                                        viewModel.launchPurchase(it, BillingProducts.DINNER_LARGE)
+                                    }
+                                }
+                            )
+                        }
+
+                        item(key = "section_badge", contentType = "section_title") {
+                            Text(
+                                text = "永久榮譽專屬徽章",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        item(key = "gold_badge", contentType = "badge") {
+                            val formatted = prices[BillingProducts.GOLD_SUPPORTER]
+                            PermanentBadgeCard(
+                                isUnlocked = donationData.isFounder || donationData.isLifetime,
+                                priceLabel = formatted ?: "無法載入",
+                                isPriceLoaded = formatted != null && state.isConnected,
+                                onUnlock = {
+                                    activity?.let {
+                                        viewModel.launchPurchase(it, BillingProducts.GOLD_SUPPORTER)
+                                    }
+                                }
+                            )
+                        }
+
+                        item(key = "security_card", contentType = "security") {
+                            DonationSecurityCard(
+                                isConnected = state.isConnected,
+                                onRetryConnection = viewModel::retryConnection,
+                                onRevalidate = {
+                                    viewModel.revalidatePurchases { _, msg ->
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                message = msg,
+                                                duration = SnackbarDuration.Short
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        item(key = "bottom_spacer", contentType = "spacer") {
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    }
+                }
             }
         }
     }
@@ -254,17 +347,14 @@ private fun DonationHeader(isConnected: Boolean) {
                 text = "支持與贊助 NttuEclass",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
             )
             if (!isConnected) {
+                Spacer(modifier = Modifier.width(8.dp))
                 AssistChip(
                     onClick = {},
-                    label = {
-                        Text(
-                            "離線模式",
-                            fontSize = 10.sp
-                        )
-                    }
+                    label = { Text("離線模式", fontSize = 10.sp) }
                 )
             }
         }
@@ -280,6 +370,7 @@ private fun DonationHeader(isConnected: Boolean) {
 @Composable
 private fun LiveDonationStatusCard(
     donationData: DonationData,
+    badges: ImmutableList<String>,
     donationInteger: Long,
     statusMessage: String
 ) {
@@ -316,9 +407,9 @@ private fun LiveDonationStatusCard(
                 text = "• 累計咖啡/maimai：${donationData.coffeeCount} 次 | 晚餐/拿鐵：${donationData.dinnerCount} 次",
                 style = MaterialTheme.typography.bodyMedium
             )
-            if (donationData.badgeList.isNotEmpty()) {
+            if (badges.isNotEmpty()) {
                 Text(
-                    text = "• 榮譽徽章：${donationData.badgeList.joinToString("、")}",
+                    text = "• 榮譽徽章：${badges.joinToString("、")}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
@@ -349,7 +440,8 @@ private fun LiveDonationStatusCard(
 private fun MonthlySubscriptionCard(
     title: String,
     desc: String,
-    price: String,
+    priceLabel: String,
+    isPriceLoaded: Boolean,
     isCurrentTier: Boolean,
     onSubscribe: () -> Unit
 ) {
@@ -367,7 +459,10 @@ private fun MonthlySubscriptionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(36.dp)
@@ -396,11 +491,17 @@ private fun MonthlySubscriptionCard(
                     }
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
+
                 Text(
-                    text = price,
+                    text = priceLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = if (isPriceLoaded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
 
@@ -409,14 +510,18 @@ private fun MonthlySubscriptionCard(
             Button(
                 onClick = onSubscribe,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !isCurrentTier,
+                enabled = !isCurrentTier && isPriceLoaded,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
             ) {
                 Text(
-                    text = if (isCurrentTier) "已訂閱該階層" else "訂閱加入",
+                    text = when {
+                        isCurrentTier -> "已訂閱該階層"
+                        !isPriceLoaded -> "目前無法載入價格"
+                        else -> "訂閱加入"
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -429,7 +534,8 @@ private fun TipOptionCard(
     icon: ImageVector,
     title: String,
     desc: String,
-    price: String,
+    priceLabel: String,
+    enabled: Boolean,
     onPurchase: () -> Unit
 ) {
     Card(
@@ -479,11 +585,14 @@ private fun TipOptionCard(
                 }
             }
 
+            Spacer(modifier = Modifier.width(8.dp))
+
             Button(
                 onClick = onPurchase,
+                enabled = enabled,
                 shape = RoundedCornerShape(8.dp)
             ) {
-                Text(text = price, fontWeight = FontWeight.Bold)
+                Text(text = priceLabel, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -492,6 +601,8 @@ private fun TipOptionCard(
 @Composable
 private fun PermanentBadgeCard(
     isUnlocked: Boolean,
+    priceLabel: String,
+    isPriceLoaded: Boolean,
     onUnlock: () -> Unit
 ) {
     Card(
@@ -533,12 +644,17 @@ private fun PermanentBadgeCard(
                 }
             }
 
+            Spacer(modifier = Modifier.width(8.dp))
+
             Button(
                 onClick = onUnlock,
-                enabled = !isUnlocked,
+                enabled = !isUnlocked && isPriceLoaded,
                 shape = RoundedCornerShape(8.dp)
             ) {
-                Text(text = if (isUnlocked) "已永久解鎖" else "NT$ 300", fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (isUnlocked) "已永久解鎖" else priceLabel,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -546,6 +662,8 @@ private fun PermanentBadgeCard(
 
 @Composable
 private fun DonationSecurityCard(
+    isConnected: Boolean,
+    onRetryConnection: () -> Unit,
     onRevalidate: () -> Unit
 ) {
     OutlinedCard(
@@ -575,6 +693,18 @@ private fun DonationSecurityCard(
             )
 
             Spacer(modifier = Modifier.height(10.dp))
+
+            if (!isConnected) {
+                OutlinedButton(
+                    onClick = onRetryConnection,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("重新連線 Google Play 商店", fontSize = 13.sp)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
 
             OutlinedButton(
                 onClick = onRevalidate,

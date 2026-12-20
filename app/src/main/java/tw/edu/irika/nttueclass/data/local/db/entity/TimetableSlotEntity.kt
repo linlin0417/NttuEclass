@@ -13,6 +13,7 @@ data class TimetableSlotEntity(
     val courseName: String,
     val classroom: String,
     val instructor: String,
+    val isManual: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     fun toDomain(): TimetableSlot = TimetableSlot(
@@ -21,7 +22,8 @@ data class TimetableSlotEntity(
         courseId = courseId,
         courseName = courseName,
         classroom = classroom,
-        instructor = instructor
+        instructor = instructor,
+        isManual = isManual
     )
 
     companion object {
@@ -32,7 +34,8 @@ data class TimetableSlotEntity(
             courseId = domain.courseId,
             courseName = domain.courseName,
             classroom = domain.classroom,
-            instructor = domain.instructor
+            instructor = domain.instructor,
+            isManual = domain.isManual
         )
     }
 }

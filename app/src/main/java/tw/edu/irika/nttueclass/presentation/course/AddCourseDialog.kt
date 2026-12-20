@@ -47,7 +47,11 @@ fun AddCourseDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (errorMessage != null) {
-                    Text(errorMessage ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = errorMessage ?: "",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 OutlinedTextField(
@@ -101,19 +105,21 @@ fun AddCourseDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (name.isBlank()) {
+                    val trimmedName = name.trim()
+                    if (trimmedName.isBlank()) {
                         errorMessage = "請填寫課程名稱"
                         return@Button
                     }
                     val currentSem = AcademicTermHelper.getCurrentSemesterCode()
                     val course = Course(
-                        id = "c_${name.hashCode()}",
+                        id = "c_${trimmedName.hashCode()}",
                         code = code.trim(),
-                        name = name.trim(),
+                        name = trimmedName,
                         instructor = instructor.trim(),
                         classroom = classroom.trim(),
                         credits = creditsText.toIntOrNull() ?: 0,
-                        semester = currentSem
+                        semester = currentSem,
+                        isManual = true
                     )
                     onSave(course)
                 }

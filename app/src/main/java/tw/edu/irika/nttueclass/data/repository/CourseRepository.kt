@@ -1,7 +1,8 @@
 package tw.edu.irika.nttueclass.data.repository
 
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import tw.edu.irika.nttueclass.data.local.db.dao.AnnouncementDao
@@ -13,6 +14,7 @@ import tw.edu.irika.nttueclass.data.local.db.entity.TimetableSlotEntity
 import tw.edu.irika.nttueclass.data.local.security.SecureCredentialStorage
 import tw.edu.irika.nttueclass.data.remote.client.NttuHttpClient
 import tw.edu.irika.nttueclass.data.remote.parser.CourseHtmlParser
+import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.model.AcademicTermHelper
 import tw.edu.irika.nttueclass.domain.model.Course
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
@@ -26,16 +28,19 @@ class CourseRepository @Inject constructor(
     private val announcementDao: AnnouncementDao,
     private val taskDao: TaskDao,
     private val sessionManager: SessionManager,
-    private val storage: SecureCredentialStorage
+    private val storage: SecureCredentialStorage,
+    private val dispatchers: DispatcherProvider
 ) : ICourseRepository {
 
     override fun getCoursesStream(): Flow<List<Course>> {
-        return courseDao.getAllCourses().map { list ->
-            if (!storage.isLoggedIn()) emptyList() else list.map { it.toDomain() }
-        }
+        return courseDao.getAllCourses()
+            .map { list ->
+                if (!storage.isLoggedIn()) emptyList() else list.map { it.toDomain() }
+            }
+            .flowOn(dispatchers.io)
     }
 
-    override suspend fun syncCourses(): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun syncCourses(): Boolean = withContext(dispatchers.io) {
         val urls = listOf(
             "${NttuHttpClient.BASE_URL}/dashboard",
             "${NttuHttpClient.BASE_URL}/course",
@@ -46,18 +51,21 @@ class CourseRepository @Inject constructor(
             try {
                 val html = sessionManager.fetchHtmlWithAuth(url)
                 if (html.isBlank()) continue
-                val list = CourseHtmlParser.parse(html)
+                val list = withContext(dispatchers.default) {
+                    CourseHtmlParser.parse(html)
+                }
                 if (list.isNotEmpty()) {
                     parsedCourses = list
                     break
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: SessionExpiredException) {
                 throw e
             } catch (_: Exception) {
             }
         }
 
-        // 從課表插槽互補提取課程，確保離線與任何網路頁面結構變更下選修課均不遺漏
         val slots = timetableDao.getAllSlotsList()
         val currentSem = AcademicTermHelper.getCurrentSemesterCode()
         val timetableCourses = slots.map { slot ->
@@ -68,11 +76,11 @@ class CourseRepository @Inject constructor(
                 instructor = slot.instructor,
                 classroom = slot.classroom,
                 credits = 0,
-                semester = currentSem
+                semester = currentSem,
+                isManual = false
             )
         }.distinctBy { it.name }
 
-        // 合併兩者：以 parsedCourses 為主，timetableCourses 補充遺漏之課程或細節
         val mergedCourses = if (parsedCourses.isEmpty()) {
             timetableCourses
         } else {
@@ -82,42 +90,49 @@ class CourseRepository @Inject constructor(
                 val matchingSlot = slots.firstOrNull { isCourseMatch(c.id, c.name, it.courseId, it.courseName) }
                 c.copy(
                     instructor = c.instructor.ifBlank { matchingSlot?.instructor.orEmpty() },
-                    classroom = c.classroom.ifBlank { matchingSlot?.classroom.orEmpty() }
+                    classroom = c.classroom.ifBlank { matchingSlot?.classroom.orEmpty() },
+                    isManual = false
                 )
             }
             enrichedParsed + extraCourses
         }
 
-        // 僅在獲取到有效課程時更新，絕不因網路異常抹除現有課表建立的課程
         if (mergedCourses.isNotEmpty()) {
-            courseDao.deleteAll()
-            courseDao.insertAll(mergedCourses.map { CourseEntity.fromDomain(it) })
+            val manualCourseIds = courseDao.getAllCoursesList()
+                .filter { it.isManual }
+                .map { it.id }
+                .toSet()
+
+            // Preserve user-added manual courses
+            courseDao.deleteSyncedOnly()
+            val toInsert = mergedCourses.filterNot { it.id in manualCourseIds }
+            if (toInsert.isNotEmpty()) {
+                courseDao.insertAll(toInsert.map { CourseEntity.fromDomain(it) })
+            }
             return@withContext true
         }
         false
     }
 
-    override suspend fun addCourse(course: Course) = withContext(Dispatchers.IO) {
-        courseDao.insertCourse(CourseEntity.fromDomain(course))
+    override suspend fun addCourse(course: Course) = withContext(dispatchers.io) {
+        courseDao.insertCourse(CourseEntity.fromDomain(course.copy(isManual = true)))
         updateCourseCounters()
     }
 
-    override suspend fun deleteCourse(courseId: String) = withContext(Dispatchers.IO) {
+    override suspend fun deleteCourse(courseId: String) = withContext(dispatchers.io) {
         courseDao.deleteCourseById(courseId)
     }
 
-    /**
-     * 雙向互補課表與課程資料庫中的授課教師與教室資訊
-     * 優化：僅 upsert 實際有修改的記錄，避免不必要的 deleteAll + insertAll
-     */
-    override suspend fun crossEnrichCoursesAndTimetable() = withContext(Dispatchers.IO) {
+    override suspend fun crossEnrichCoursesAndTimetable() = withContext(dispatchers.io) {
         val courses = courseDao.getAllCoursesList()
         val slots = timetableDao.getAllSlotsList()
         if (courses.isEmpty() && slots.isEmpty()) return@withContext
 
         val courseById = courses.filter { it.id.isNotBlank() && !it.id.startsWith("c_") }
             .associateBy { it.id }
-        val courseByNormalizedName = courses.associateBy { normalizeName(it.name) }
+        val courseByNormalizedName = courses
+            .filter { normalizeName(it.name).isNotBlank() }
+            .associateBy { normalizeName(it.name) }
 
         fun findCourseMatch(targetId: String, targetName: String): CourseEntity? {
             if (targetId.isNotBlank() && !targetId.startsWith("c_")) {
@@ -160,7 +175,9 @@ class CourseRepository @Inject constructor(
 
         val slotById = enrichedSlots.filter { it.courseId.isNotBlank() && !it.courseId.startsWith("c_") }
             .associateBy { it.courseId }
-        val slotByNormalizedName = enrichedSlots.associateBy { normalizeName(it.courseName) }
+        val slotByNormalizedName = enrichedSlots
+            .filter { normalizeName(it.courseName).isNotBlank() }
+            .associateBy { normalizeName(it.courseName) }
 
         fun findSlotMatch(targetId: String, targetName: String): TimetableSlotEntity? {
             if (targetId.isNotBlank() && !targetId.startsWith("c_")) {
@@ -200,7 +217,7 @@ class CourseRepository @Inject constructor(
         }
     }
 
-    override suspend fun updateCourseCounters() = withContext(Dispatchers.IO) {
+    override suspend fun updateCourseCounters() = withContext(dispatchers.io) {
         val courses = courseDao.getAllCoursesList()
         if (courses.isEmpty()) return@withContext
 
@@ -211,23 +228,33 @@ class CourseRepository @Inject constructor(
         val tasksByCourseId = tasks.groupBy { it.courseId }
 
         val updatedCourses = courses.map { course ->
-            val idMatchedAnnouncements = announcementsByCourseId[course.id] ?: emptyList()
-            val idMatchedTasks = tasksByCourseId[course.id] ?: emptyList()
+            val courseName = course.name.trim()
+            val idMatchedAnnouncements = announcementsByCourseId[course.id].orEmpty()
+            val idMatchedTasks = tasksByCourseId[course.id].orEmpty()
 
-            val unreadCount = idMatchedAnnouncements.count { it.isUnread } +
-                announcements.count { announcement ->
-                    announcement.courseId != course.id &&
-                    announcement.isUnread &&
-                    (announcement.courseName.contains(course.name) ||
-                     course.name.contains(announcement.courseName))
-                }
+            // Match by courseId first; ONLY fallback to courseName when BOTH names are non-blank
+            val unreadCount = idMatchedAnnouncements.count { it.isUnread && !it.isRead } +
+                if (courseName.isNotBlank()) {
+                    announcements.count { announcement ->
+                        val annName = announcement.courseName.trim()
+                        announcement.courseId != course.id &&
+                            announcement.isUnread && !announcement.isRead &&
+                            annName.isNotBlank() &&
+                            (annName.contains(courseName) || courseName.contains(annName))
+                    }
+                } else 0
+
             val pendingCount = idMatchedTasks.count { !it.isSubmitted } +
-                tasks.count { task ->
-                    task.courseId != course.id &&
-                    !task.isSubmitted &&
-                    (task.courseName.contains(course.name) ||
-                     course.name.contains(task.courseName))
-                }
+                if (courseName.isNotBlank()) {
+                    tasks.count { task ->
+                        val taskName = task.courseName.trim()
+                        task.courseId != course.id &&
+                            !task.isSubmitted &&
+                            taskName.isNotBlank() &&
+                            (taskName.contains(courseName) || courseName.contains(taskName))
+                    }
+                } else 0
+
             course.copy(
                 unreadAnnouncementsCount = unreadCount,
                 pendingTasksCount = pendingCount

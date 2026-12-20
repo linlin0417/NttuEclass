@@ -3,47 +3,110 @@ package tw.edu.irika.nttueclass.presentation.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import tw.edu.irika.nttueclass.data.local.preferences.AppPreferences
+import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
 import tw.edu.irika.nttueclass.data.remote.auth.AuthManager
 import tw.edu.irika.nttueclass.data.remote.auth.AuthResult
+import tw.edu.irika.nttueclass.di.DispatcherProvider
+import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
+import tw.edu.irika.nttueclass.domain.auth.ILogoutCoordinator
+import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
+import tw.edu.irika.nttueclass.domain.repository.SyncSummary
+import tw.edu.irika.nttueclass.worker.SyncWorkScheduler
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 @HiltViewModel
-class AuthViewModel @Inject constructor(
+class AuthViewModel(
     private val authManager: AuthManager,
-    private val dataSyncCoordinator: IDataSyncCoordinator
+    private val authSessionManager: IAuthSessionManager,
+    private val logoutCoordinator: ILogoutCoordinator,
+    private val dataSyncCoordinator: IDataSyncCoordinator,
+    private val dispatchers: DispatcherProvider,
+    private val appPreferencesRepository: AppPreferencesRepository? = null,
+    private val onSyncScheduleFromPrefs: suspend () -> Unit = {}
 ) : ViewModel() {
 
-    private val _isLoggedIn = MutableStateFlow(authManager.secureStorage.isLoggedIn())
-    private val _studentId = MutableStateFlow(authManager.secureStorage.getStudentId())
+    @Inject
+    constructor(
+        authManager: AuthManager,
+        authSessionManager: IAuthSessionManager,
+        logoutCoordinator: ILogoutCoordinator,
+        dataSyncCoordinator: IDataSyncCoordinator,
+        syncWorkScheduler: SyncWorkScheduler,
+        appPreferencesRepository: AppPreferencesRepository,
+        dispatchers: DispatcherProvider
+    ) : this(
+        authManager = authManager,
+        authSessionManager = authSessionManager,
+        logoutCoordinator = logoutCoordinator,
+        dataSyncCoordinator = dataSyncCoordinator,
+        dispatchers = dispatchers,
+        appPreferencesRepository = appPreferencesRepository,
+        onSyncScheduleFromPrefs = { syncWorkScheduler.syncScheduleFromPrefs() }
+    )
+
+    private val syncInProgress = AtomicBoolean(false)
+
     private val _isLoggingIn = MutableStateFlow(false)
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
     private val _loginErrorMessage = MutableStateFlow<String?>(null)
     private val _lockoutRefreshTrigger = MutableStateFlow(0)
 
+    private val _syncEvents = MutableSharedFlow<SyncUiEvent>(extraBufferCapacity = 8)
+    val syncEvents: SharedFlow<SyncUiEvent> = _syncEvents.asSharedFlow()
+
+    val sessionState: StateFlow<SessionState> = authSessionManager.sessionState
+
+    val appPreferences: StateFlow<AppPreferences> =
+        appPreferencesRepository?.preferencesFlow?.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = AppPreferences()
+        ) ?: MutableStateFlow(AppPreferences()).asStateFlow()
+
     val uiState: StateFlow<AuthUiState> = combine(
-        _isLoggedIn,
-        _studentId,
+        authSessionManager.sessionState,
         _isLoggingIn,
+        _isSyncing,
         _loginErrorMessage,
         _lockoutRefreshTrigger
-    ) { loggedIn, sId, loggingIn, errorMsg, _ ->
-        val isLocked = authManager.lockoutManager.isLockedOut()
+    ) { session, loggingIn, syncing, errorMsg, _ ->
+        val isLoggedIn = session is SessionState.Authenticated || session is SessionState.Refreshing
+        val studentId = when (session) {
+            is SessionState.Authenticated -> session.studentId
+            is SessionState.Refreshing -> session.studentId
+            is SessionState.ReauthRequired -> session.studentId
+            is SessionState.LockedOut -> session.studentId
+            SessionState.Authenticating, SessionState.LoggedOut -> authSessionManager.currentStudentId()
+        }
+        val isLocked = session is SessionState.LockedOut || authManager.lockoutManager.isLockedOut()
         val remainingAttempts = authManager.lockoutManager.getRemainingAttempts()
         val shouldWarn = authManager.lockoutManager.shouldWarnUser()
 
         AuthUiState.Success(
-            isLoggedIn = loggedIn,
-            studentId = sId,
+            sessionState = session,
+            isLoggedIn = isLoggedIn,
+            studentId = studentId,
             isLockedOut = isLocked,
             remainingAttempts = remainingAttempts,
             shouldWarn = shouldWarn,
             isLoggingIn = loggingIn,
+            isSyncing = syncing,
             loginErrorMessage = errorMsg
         ) as AuthUiState
     }.stateIn(
@@ -54,21 +117,30 @@ class AuthViewModel @Inject constructor(
 
     fun login(studentId: String, password: String, onSuccess: ((String) -> Unit)? = null) {
         if (_isLoggingIn.value) return
-        if (studentId.isBlank() || password.isBlank()) {
+        val trimmedId = studentId.trim()
+        if (trimmedId.isBlank() || password.isBlank()) {
             _loginErrorMessage.value = "學號與密碼不能為空"
             return
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(dispatchers.main) {
             _isLoggingIn.value = true
             _loginErrorMessage.value = null
             try {
-                when (val result = authManager.login(studentId, password)) {
+                when (val result = authManager.login(trimmedId, password)) {
                     is AuthResult.Success -> {
-                        _isLoggedIn.value = true
-                        _studentId.value = result.studentId
+                        authSessionManager.resetAutoReloginCircuitBreaker()
+                        if (authSessionManager.sessionState.value !is SessionState.Authenticated) {
+                            authSessionManager.onLoginSuccess(result.studentId)
+                        }
                         _loginErrorMessage.value = null
+                        _lockoutRefreshTrigger.value++
                         onSuccess?.invoke(result.studentId)
+                        // Schedule periodic sync & trigger immediate sync inside ViewModel (avoids stale Compose closure)
+                        launch(dispatchers.io) {
+                            runCatching { onSyncScheduleFromPrefs() }
+                        }
+                        triggerSync(emitEvents = true)
                     }
                     is AuthResult.InvalidCredentials -> {
                         _loginErrorMessage.value = result.message
@@ -81,10 +153,15 @@ class AuthViewModel @Inject constructor(
                     is AuthResult.NetworkError -> {
                         _loginErrorMessage.value = result.message
                     }
+                    is AuthResult.OcrExhausted -> {
+                        _loginErrorMessage.value = result.message
+                    }
                     is AuthResult.EmptyInput -> {
                         _loginErrorMessage.value = result.message
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _loginErrorMessage.value = "登入發生未預期錯誤：${e.localizedMessage ?: "請稍後重試"}"
             } finally {
@@ -94,14 +171,13 @@ class AuthViewModel @Inject constructor(
     }
 
     fun logout(onCompleted: (() -> Unit)? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(dispatchers.main) {
             try {
-                authManager.logout()
-                dataSyncCoordinator.clearAllData()
+                logoutCoordinator.logout()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Exception) {
             } finally {
-                _isLoggedIn.value = false
-                _studentId.value = null
                 _loginErrorMessage.value = null
                 _lockoutRefreshTrigger.value++
                 onCompleted?.invoke()
@@ -110,15 +186,17 @@ class AuthViewModel @Inject constructor(
     }
 
     fun silentRefresh(onResult: ((Boolean) -> Unit)? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(dispatchers.main) {
             try {
-                val success = authManager.silentRefreshSession()
-                if (success) {
-                    _isLoggedIn.value = true
-                    _studentId.value = authManager.secureStorage.getStudentId()
+                val result = authManager.silentRefreshSession()
+                val success = result is AuthResult.Success
+                if (result is AuthResult.Success) {
+                    authSessionManager.onRefreshSucceeded(result.studentId)
                 }
                 onResult?.invoke(success)
-            } catch (e: Exception) {
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
                 onResult?.invoke(false)
             }
         }
@@ -128,25 +206,99 @@ class AuthViewModel @Inject constructor(
         _loginErrorMessage.value = null
     }
 
-    suspend fun syncAllData(): Result<Unit> {
-        return dataSyncCoordinator.syncAllData()
+    fun triggerSync(emitEvents: Boolean = true) {
+        if (!authSessionManager.isAuthenticated()) {
+            if (emitEvents) {
+                _syncEvents.tryEmit(SyncUiEvent.Error("請先登入學號以同步學校資料"))
+            }
+            return
+        }
+        if (!syncInProgress.compareAndSet(false, true)) return
+
+        viewModelScope.launch(dispatchers.main) {
+            _isSyncing.value = true
+            try {
+                val result = dataSyncCoordinator.syncAllData()
+                if (emitEvents) {
+                    emitSyncEvent(result)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (emitEvents) {
+                    _syncEvents.tryEmit(
+                        SyncUiEvent.Error("同步失敗：${e.localizedMessage ?: "請檢查網路連線"}")
+                    )
+                }
+            } finally {
+                _isSyncing.value = false
+                syncInProgress.set(false)
+            }
+        }
+    }
+
+    suspend fun syncAllData(): Result<SyncSummary> {
+        if (!syncInProgress.compareAndSet(false, true)) {
+            return Result.success(SyncSummary())
+        }
+        _isSyncing.value = true
+        return try {
+            val result = dataSyncCoordinator.syncAllData()
+            emitSyncEvent(result)
+            result
+        } finally {
+            _isSyncing.value = false
+            syncInProgress.set(false)
+        }
+    }
+
+    private fun emitSyncEvent(result: Result<SyncSummary>) {
+        result.fold(
+            onSuccess = { summary ->
+                when {
+                    summary.authError != null -> {
+                        _syncEvents.tryEmit(
+                            SyncUiEvent.AuthExpired("學園登入已失效，請重新登入")
+                        )
+                    }
+                    summary.isPartialFailure -> {
+                        val failedNames = summary.failed.keys.joinToString("、")
+                        _syncEvents.tryEmit(
+                            SyncUiEvent.PartialFailure("部分資料同步失敗：$failedNames")
+                        )
+                    }
+                    summary.failed.isNotEmpty() && !summary.hasAnySuccess -> {
+                        val reason = summary.failed.values.firstOrNull().orEmpty()
+                            .ifBlank { "請檢查網路連線" }
+                        _syncEvents.tryEmit(
+                            SyncUiEvent.Error("同步失敗：$reason")
+                        )
+                    }
+                    else -> {
+                        _syncEvents.tryEmit(SyncUiEvent.Success("資料同步完成！"))
+                    }
+                }
+            },
+            onFailure = { error ->
+                _syncEvents.tryEmit(
+                    SyncUiEvent.Error("同步失敗：${error.localizedMessage ?: "請檢查網路連線"}")
+                )
+            }
+        )
     }
 
     fun checkSmartSync(displayVersionCode: Long) {
-        if (authManager.secureStorage.isLoggedIn()) {
-            val lastVersion = authManager.secureStorage.getLastAppVersionCode()
-            val isUpgrade = lastVersion > 0 && displayVersionCode > lastVersion
-            val isFirstRecordedVersion = lastVersion == 0L
-            val lastSync = authManager.secureStorage.getLastSyncTimestamp()
-            val isStale = (System.currentTimeMillis() - lastSync) > 12 * 60 * 60 * 1000L
+        if (!authSessionManager.isAuthenticated()) return
+        val lastVersion = authManager.secureStorage.getLastAppVersionCode()
+        val isUpgrade = lastVersion > 0 && displayVersionCode > lastVersion
+        val isFirstRecordedVersion = lastVersion == 0L
+        val lastSync = authManager.secureStorage.getLastSyncTimestamp()
+        val isStale = (System.currentTimeMillis() - lastSync) > 12 * 60 * 60 * 1000L
 
-            authManager.secureStorage.saveLastAppVersionCode(displayVersionCode)
+        authManager.secureStorage.saveLastAppVersionCode(displayVersionCode)
 
-            if (isUpgrade || isFirstRecordedVersion || isStale) {
-                viewModelScope.launch {
-                    dataSyncCoordinator.syncAllData()
-                }
-            }
+        if (isUpgrade || isFirstRecordedVersion || isStale) {
+            triggerSync(emitEvents = false)
         }
     }
 }

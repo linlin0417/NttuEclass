@@ -1,24 +1,27 @@
 package tw.edu.irika.nttueclass.presentation.course
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import tw.edu.irika.nttueclass.domain.model.Announcement
 import tw.edu.irika.nttueclass.domain.model.Course
+import tw.edu.irika.nttueclass.domain.repository.IAnnouncementRepository
 import tw.edu.irika.nttueclass.testutil.FakeAnnouncementRepository
 import tw.edu.irika.nttueclass.testutil.FakeCourseRepository
 import tw.edu.irika.nttueclass.testutil.FakeTaskRepository
 import tw.edu.irika.nttueclass.testutil.FakeTimetableRepository
 import tw.edu.irika.nttueclass.testutil.MainDispatcherRule
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CourseViewModelTest {
@@ -31,12 +34,16 @@ class CourseViewModelTest {
     private val fakeTaskRepo = FakeTaskRepository()
     private val fakeTimetableRepo = FakeTimetableRepository()
 
-    private fun createViewModel(): CourseViewModel {
+    private fun createViewModel(
+        announcementRepo: IAnnouncementRepository = fakeAnnouncementRepo
+    ): CourseViewModel {
+        val d = mainDispatcherRule.testDispatcher
         return CourseViewModel(
             courseRepository = fakeCourseRepo,
-            announcementRepository = fakeAnnouncementRepo,
+            announcementRepository = announcementRepo,
             taskRepository = fakeTaskRepo,
-            timetableRepository = fakeTimetableRepo
+            timetableRepository = fakeTimetableRepo,
+            dispatchers = TestDispatcherProvider(io = d, default = d, main = d)
         )
     }
 
@@ -49,11 +56,13 @@ class CourseViewModelTest {
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
         }
+        runCurrent()
 
         assertTrue(viewModel.uiState.value is CourseUiState.Success)
         val state = viewModel.uiState.value as CourseUiState.Success
         assertEquals(1, state.courses.size)
         assertEquals(1, state.filteredCourses.size)
+        assertEquals(1, state.filteredCoursesCount)
         assertEquals("全部", state.selectedSemester)
         assertTrue(state.availableSemesters.contains("113-1"))
 
@@ -61,7 +70,7 @@ class CourseViewModelTest {
     }
 
     @Test
-    fun testSearchQueryFiltersCoursesAndAnnouncements() = runTest {
+    fun testSearchQueryFiltersCoursesAndAnnouncementsWithDebounce() = runTest {
         val course1 = Course("c1", "CS101", "演算法", "王教授", "E101", 3, "113-1")
         val course2 = Course("c2", "CS102", "資料結構", "李教授", "E202", 3, "113-1")
         fakeCourseRepo.coursesFlow.value = listOf(course1, course2)
@@ -80,46 +89,77 @@ class CourseViewModelTest {
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
         }
+        runCurrent()
 
-        // 搜尋 "演算法"
+        // 搜尋 "演算法" (debounce 200ms)
         viewModel.onSearchQueryChange("演算法")
+        assertEquals("演算法", viewModel.searchQuery.value)
+        advanceTimeBy(250L)
+        runCurrent()
+
         var state = viewModel.uiState.value as CourseUiState.Success
         assertEquals(1, state.filteredCourses.size)
+        assertEquals(1, state.filteredCoursesCount)
         assertEquals("演算法", state.filteredCourses[0].name)
         assertEquals(1, state.filteredAnnouncements.size)
+        assertEquals(1, state.filteredAnnouncementsCount)
         assertEquals("期中考須知", state.filteredAnnouncements[0].title)
 
         // 搜尋教授名稱
         viewModel.onSearchQueryChange("李教授")
+        advanceTimeBy(250L)
+        runCurrent()
+
         state = viewModel.uiState.value as CourseUiState.Success
         assertEquals(1, state.filteredCourses.size)
         assertEquals("資料結構", state.filteredCourses[0].name)
         assertEquals(1, state.filteredAnnouncements.size)
 
+        // 清空搜尋應立即生效
+        viewModel.onSearchQueryChange("")
+        runCurrent()
+        state = viewModel.uiState.value as CourseUiState.Success
+        assertEquals(2, state.filteredCoursesCount)
+        assertEquals(2, state.filteredAnnouncementsCount)
+
         job.cancel()
     }
 
     @Test
-    fun testSemesterFiltering() = runTest {
+    fun testSemesterFilteringUpdatesCountAccurately() = runTest {
         val course1 = Course("c1", "101", "微積分", "陳教授", "R1", 3, "112-2")
         val course2 = Course("c2", "102", "線性代數", "林教授", "R2", 3, "113-1")
-        fakeCourseRepo.coursesFlow.value = listOf(course1, course2)
+        val course3 = Course("c3", "103", "離散數學", "林教授", "R3", 3, "113-1")
+        fakeCourseRepo.coursesFlow.value = listOf(course1, course2, course3)
 
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
         }
+        runCurrent()
+
+        var state = viewModel.uiState.value as CourseUiState.Success
+        assertEquals(3, state.filteredCoursesCount)
+        assertEquals(listOf("全部", "113-1", "112-2"), state.availableSemesters)
 
         viewModel.onSemesterSelect("112-2")
-        val state = viewModel.uiState.value as CourseUiState.Success
+        runCurrent()
+        state = viewModel.uiState.value as CourseUiState.Success
         assertEquals(1, state.filteredCourses.size)
+        assertEquals(1, state.filteredCoursesCount)
         assertEquals("微積分", state.filteredCourses[0].name)
+
+        viewModel.onSemesterSelect("113-1")
+        runCurrent()
+        state = viewModel.uiState.value as CourseUiState.Success
+        assertEquals(2, state.filteredCourses.size)
+        assertEquals(2, state.filteredCoursesCount)
 
         job.cancel()
     }
 
     @Test
-    fun testAddAndDeleteCourse() = runTest {
+    fun testAddManualCourseAndDeleteCourse() = runTest {
         val course = Course("c_new", "999", "人工智慧導論", "黃教授", "AI館", 3, "113-1")
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -132,7 +172,8 @@ class CourseViewModelTest {
 
         viewModel.addCourse(course)
         assertEquals(1, fakeCourseRepo.addedCourses.size)
-        assertEquals(course, fakeCourseRepo.addedCourses[0])
+        assertTrue(fakeCourseRepo.addedCourses[0].isManual)
+        assertEquals("c_new", fakeCourseRepo.addedCourses[0].id)
 
         viewModel.selectCourseForDetail(course)
         state = viewModel.uiState.value as CourseUiState.Success
@@ -143,6 +184,41 @@ class CourseViewModelTest {
         assertEquals("c_new", fakeCourseRepo.deletedCourseIds[0])
         state = viewModel.uiState.value as CourseUiState.Success
         assertNull(state.selectedCourseForDetail)
+
+        job.cancel()
+    }
+
+    @Test
+    fun testOpenAnnouncementDetailMarksReadAndLoadsContent() = runTest {
+        var markedId: String? = null
+        val ann = Announcement(
+            id = "a1", courseId = "101", courseName = "資料結構", title = "公告標題",
+            date = "2026/10/01", author = "王教授", contentSummary = "摘要", isUnread = true
+        )
+        val detailedAnn = ann.copy(content = "完整公告內容", isRead = true, isUnread = false)
+
+        val customAnnRepo = object : IAnnouncementRepository {
+            override fun getAnnouncementsStream(): Flow<List<Announcement>> = fakeAnnouncementRepo.getAnnouncementsStream()
+            override suspend fun syncAnnouncements(): Boolean = true
+            override suspend fun syncCourseAnnouncements(courseId: String, courseName: String): Result<List<Announcement>> =
+                Result.success(emptyList())
+            override suspend fun markAsRead(id: String) { markedId = id }
+            override suspend fun fetchAnnouncementDetail(id: String): Result<Announcement> =
+                Result.success(detailedAnn)
+        }
+
+        val viewModel = createViewModel(announcementRepo = customAnnRepo)
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        viewModel.openAnnouncementDetail(ann)
+        runCurrent()
+
+        assertEquals("a1", markedId)
+        val state = viewModel.uiState.value as CourseUiState.Success
+        assertEquals("完整公告內容", state.selectedAnnouncementForDetail?.content)
+        assertEquals(false, state.isLoadingAnnouncementDetail)
 
         job.cancel()
     }
@@ -167,7 +243,7 @@ class CourseViewModelTest {
     }
 
     @Test
-    fun testRepositoryErrorEmitsErrorState() = runTest {
+    fun testRepositoryErrorEmitsErrorStateAndRetryRecovers() = runTest {
         fakeCourseRepo.shouldThrowError = true
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -177,6 +253,14 @@ class CourseViewModelTest {
         assertTrue(viewModel.uiState.value is CourseUiState.Error)
         val err = viewModel.uiState.value as CourseUiState.Error
         assertTrue(err.message.contains("Fake Courses Error"))
+
+        fakeCourseRepo.shouldThrowError = false
+        fakeCourseRepo.coursesFlow.value = listOf(Course("101", "CS101", "演算法", "王教授", "E101", 3, "113-1"))
+        viewModel.retry()
+        runCurrent()
+
+        assertTrue(viewModel.uiState.value is CourseUiState.Success)
+        assertEquals(1, (viewModel.uiState.value as CourseUiState.Success).filteredCoursesCount)
 
         job.cancel()
     }

@@ -7,16 +7,20 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import tw.edu.irika.nttueclass.data.remote.auth.AuthResult
+import tw.edu.irika.nttueclass.domain.auth.ILogoutCoordinator
+import tw.edu.irika.nttueclass.domain.auth.SessionState
+import tw.edu.irika.nttueclass.domain.repository.SyncSummary
 import tw.edu.irika.nttueclass.testutil.FakeAuthManager
+import tw.edu.irika.nttueclass.testutil.FakeAuthSessionManager
 import tw.edu.irika.nttueclass.testutil.FakeDataSyncCoordinator
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
 import tw.edu.irika.nttueclass.testutil.MainDispatcherRule
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AuthViewModelTest {
@@ -26,12 +30,33 @@ class AuthViewModelTest {
 
     private val fakeStorage = FakeSecureCredentialStorage()
     private val fakeAuthManager = FakeAuthManager(fakeStorage = fakeStorage)
+    private val fakeSessionManager = FakeAuthSessionManager()
     private val fakeSyncCoordinator = FakeDataSyncCoordinator()
+    private var logoutCoordinatorCalls = 0
+    private var syncScheduleCalls = 0
+
+    private val fakeLogoutCoordinator = object : ILogoutCoordinator {
+        override suspend fun logout() {
+            logoutCoordinatorCalls++
+            fakeAuthManager.logout()
+            fakeSyncCoordinator.clearAllData()
+            fakeSessionManager.onLoggedOut()
+        }
+    }
 
     private fun createViewModel(): AuthViewModel {
+        val dispatchers = TestDispatcherProvider(
+            io = mainDispatcherRule.testDispatcher,
+            default = mainDispatcherRule.testDispatcher,
+            main = mainDispatcherRule.testDispatcher
+        )
         return AuthViewModel(
             authManager = fakeAuthManager,
-            dataSyncCoordinator = fakeSyncCoordinator
+            authSessionManager = fakeSessionManager,
+            logoutCoordinator = fakeLogoutCoordinator,
+            dataSyncCoordinator = fakeSyncCoordinator,
+            dispatchers = dispatchers,
+            onSyncScheduleFromPrefs = { syncScheduleCalls++ }
         )
     }
 
@@ -49,6 +74,7 @@ class AuthViewModelTest {
         assertFalse(state.isLockedOut)
         assertFalse(state.isLoggingIn)
         assertNull(state.loginErrorMessage)
+        assertEquals(SessionState.LoggedOut, state.sessionState)
 
         job.cancel()
     }
@@ -72,11 +98,18 @@ class AuthViewModelTest {
     }
 
     @Test
-    fun testSuccessfulLoginUpdatesStateAndTriggersCallback() = runTest {
+    fun testSuccessfulLoginResetsBreakerSchedulesPeriodicSyncAndSyncsNow() = runTest {
         fakeAuthManager.loginResult = AuthResult.Success("11411188")
+        fakeSessionManager.tripAutoReloginCircuitBreaker()
+        assertTrue(fakeSessionManager.isAutoReloginCircuitBroken())
+
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
+        }
+        val events = mutableListOf<SyncUiEvent>()
+        val eventJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.syncEvents.collect { events.add(it) }
         }
 
         var successCallbackId: String? = null
@@ -85,12 +118,41 @@ class AuthViewModelTest {
         }
 
         assertEquals("11411188", successCallbackId)
+        assertFalse(fakeSessionManager.isAutoReloginCircuitBroken())
+        assertEquals(1, syncScheduleCalls)
+        assertEquals(1, fakeSyncCoordinator.syncCalls)
+        assertTrue(events.any { it is SyncUiEvent.Success })
+
         val state = viewModel.uiState.value as AuthUiState.Success
         assertTrue(state.isLoggedIn)
         assertEquals("11411188", state.studentId)
         assertNull(state.loginErrorMessage)
 
+        eventJob.cancel()
         job.cancel()
+    }
+
+    @Test
+    fun testPartialSyncFailureEmitsPartialFailureEvent() = runTest {
+        fakeSessionManager.onLoginSuccess("11411188")
+        fakeSyncCoordinator.syncResult = Result.success(
+            SyncSummary(
+                succeeded = listOf("課表"),
+                failed = mapOf("作業" to "timeout")
+            )
+        )
+        val viewModel = createViewModel()
+        val events = mutableListOf<SyncUiEvent>()
+        val eventJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.syncEvents.collect { events.add(it) }
+        }
+
+        viewModel.triggerSync(emitEvents = true)
+
+        assertTrue(events.single() is SyncUiEvent.PartialFailure)
+        assertTrue((events.single() as SyncUiEvent.PartialFailure).message.contains("作業"))
+
+        eventJob.cancel()
     }
 
     @Test
@@ -128,8 +190,9 @@ class AuthViewModelTest {
     }
 
     @Test
-    fun testLogoutClearsCredentialsAndData() = runTest {
+    fun testLogoutDelegatesToLogoutCoordinator() = runTest {
         fakeStorage.saveCredentials("11411188", "pass")
+        fakeSessionManager.onLoginSuccess("11411188")
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -141,12 +204,13 @@ class AuthViewModelTest {
         }
 
         assertTrue(logoutCompleted)
+        assertEquals(1, logoutCoordinatorCalls)
         assertEquals(1, fakeAuthManager.logoutCalls)
         assertEquals(1, fakeSyncCoordinator.clearCalls)
 
         val state = viewModel.uiState.value as AuthUiState.Success
         assertFalse(state.isLoggedIn)
-        assertNull(state.studentId)
+        assertEquals(SessionState.LoggedOut, state.sessionState)
 
         job.cancel()
     }
@@ -162,15 +226,17 @@ class AuthViewModelTest {
         }
 
         assertTrue(refreshSuccess)
+        assertTrue(fakeSessionManager.isAuthenticated())
     }
 
     @Test
     fun testCheckSmartSyncTriggersDataSyncOnVersionUpgrade() = runTest {
         fakeStorage.saveCredentials("11411188", "pass")
         fakeStorage.saveLastAppVersionCode(100L)
+        fakeSessionManager.onLoginSuccess("11411188")
 
         val viewModel = createViewModel()
-        viewModel.checkSmartSync(displayVersionCode = 101L) // Upgrade detected
+        viewModel.checkSmartSync(displayVersionCode = 101L)
 
         assertEquals(1, fakeSyncCoordinator.syncCalls)
         assertEquals(101L, fakeStorage.getLastAppVersionCode())

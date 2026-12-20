@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,9 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Class
 import androidx.compose.material.icons.filled.Download
@@ -37,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.collections.immutable.ImmutableList
 import tw.edu.irika.nttueclass.domain.model.Course
 
 /**
@@ -75,6 +78,21 @@ fun CourseCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    if (course.isManual) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "自訂",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -205,20 +223,19 @@ fun CourseCard(
  */
 @Composable
 fun CourseListTab(
-    filteredCourses: List<Course>,
+    filteredCourses: ImmutableList<Course>,
     searchQuery: String,
-    isLoggedIn: Boolean,
     onCourseClick: (Course) -> Unit,
     onOpenMaterials: (Course) -> Unit,
     onAddCourseClick: () -> Unit,
     onSync: () -> Unit,
-    onOpenLogin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (filteredCourses.isEmpty()) {
         Box(
             modifier = modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -241,48 +258,39 @@ fun CourseListTab(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = if (searchQuery.isNotBlank()) "請嘗試更換關鍵字重新搜尋。"
-                    else if (isLoggedIn) "已登入學生身分！您可手動新增課程，或點擊同步學校課程。"
-                    else "尚未登入學生帳號，請先登入以載入本學期選修課程。",
+                    text = if (searchQuery.isNotBlank()) {
+                        "請嘗試更換關鍵字重新搜尋。"
+                    } else {
+                        "您可手動新增自訂課程，或點擊同步學校課程。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 if (searchQuery.isBlank()) {
                     Spacer(modifier = Modifier.height(20.dp))
-                    if (isLoggedIn) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth(0.9f)
-                        ) {
-                            Button(
-                                onClick = onAddCourseClick,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("手動新增課程", fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = onSync,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("立即同步學校課程", fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(0.9f)
+                    ) {
                         Button(
-                            onClick = onOpenLogin,
-                            shape = RoundedCornerShape(10.dp)
+                            onClick = onAddCourseClick,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("登入帳號載入課程", fontWeight = FontWeight.Bold)
+                            Text("手動新增課程", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onSync,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("立即同步學校課程", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -291,16 +299,21 @@ fun CourseListTab(
     } else {
         LazyColumn(
             modifier = modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 88.dp)
         ) {
-            items(filteredCourses, key = { it.id }) { course ->
+            items(
+                items = filteredCourses,
+                key = { it.id },
+                contentType = { "course" }
+            ) { course ->
                 CourseCard(
                     course = course,
                     onClick = { onCourseClick(course) },
-                    onOpenMaterials = { onOpenMaterials(course) }
+                    onOpenMaterials = { onOpenMaterials(course) },
+                    modifier = Modifier.animateItem()
                 )
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }

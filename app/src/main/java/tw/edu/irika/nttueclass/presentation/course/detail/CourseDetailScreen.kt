@@ -1,49 +1,69 @@
 package tw.edu.irika.nttueclass.presentation.course.detail
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import tw.edu.irika.nttueclass.data.remote.client.CourseMaterialDownloader
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.data.remote.client.NttuHttpClient
-import tw.edu.irika.nttueclass.presentation.course.AnnouncementDetailDialog
+import tw.edu.irika.nttueclass.domain.model.CourseMaterial
+import tw.edu.irika.nttueclass.domain.model.MaterialType
+import tw.edu.irika.nttueclass.domain.model.TaskStatus
+import tw.edu.irika.nttueclass.domain.model.TaskType
+import tw.edu.irika.nttueclass.presentation.common.ItemDetailSheet
+import tw.edu.irika.nttueclass.presentation.course.CourseDetailEvent
 import tw.edu.irika.nttueclass.presentation.course.CourseDetailUiState
 import tw.edu.irika.nttueclass.presentation.course.CourseDetailViewModel
+import tw.edu.irika.nttueclass.ui.motion.CourseListSkeleton
+import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
+import tw.edu.irika.nttueclass.ui.motion.MotionTabContent
 
 /**
  * 課程詳情主畫面 (包含教材、公告、作業、課程資訊分頁)
@@ -52,339 +72,554 @@ import tw.edu.irika.nttueclass.presentation.course.CourseDetailViewModel
 @Composable
 fun CourseDetailScreen(
     courseId: String,
-    viewModel: CourseDetailViewModel = hiltViewModel(),
-    isLoggedIn: Boolean,
+    initialTab: Int = 0,
     onNavigateBack: () -> Unit,
-    onOpenLogin: () -> Unit,
-    modifier: Modifier = Modifier
+    viewModel: CourseDetailViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
 
-    when (val state = uiState) {
-        is CourseDetailUiState.Loading -> {
-            Box(
-                modifier = modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-        }
-        is CourseDetailUiState.Error -> {
-            Box(
-                modifier = modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = state.message, color = MaterialTheme.colorScheme.error)
-            }
-        }
-        is CourseDetailUiState.Success -> {
-            val course = state.course
-            val materials = state.materials
-            val filteredMaterials = state.filteredMaterials
-            val courseAnnouncements = state.courseAnnouncements
-            val courseTasks = state.courseTasks
-            val courseSlots = state.courseSlots
-            val selectedTab = state.selectedTab
-            val searchQuery = state.searchQuery
-            val selectedTypeFilter = state.selectedTypeFilter
-            val showOnlyDownloaded = state.showOnlyDownloaded
-            val isSyncingMaterials = state.isSyncingMaterials
-            val isSyncingTasks = state.isSyncingTasks
-            val isSyncingAnnouncements = state.isSyncingAnnouncements
-            val showAddMaterialDialog = state.showAddMaterialDialog
-            val selectedAnnouncementForDetail = state.selectedAnnouncementForDetail
-            val selectedTaskForDetail = state.selectedTaskForDetail
-            val downloadProgressMap = state.downloadProgressMap
+    LaunchedEffect(initialTab) {
+        viewModel.onTabSelect(initialTab)
+    }
 
-            LaunchedEffect(courseId, isLoggedIn) {
-                if (isLoggedIn) {
-                    if (materials.isEmpty()) {
-                        viewModel.syncMaterials()
-                    }
-                    if (courseAnnouncements.isEmpty()) {
-                        viewModel.syncAnnouncements()
-                    }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is CourseDetailEvent.ShowMessage -> {
+                    snackbarHostState.showSnackbar(event.message)
                 }
-            }
-
-            val triggerSyncMaterials: () -> Unit = {
-                if (isLoggedIn && !isSyncingMaterials) {
-                    viewModel.syncMaterials()
-                }
-            }
-
-            val triggerSyncAnnouncements: () -> Unit = {
-                if (isLoggedIn && !isSyncingAnnouncements) {
-                    viewModel.syncAnnouncements()
-                }
-            }
-
-            val triggerSyncTasks: () -> Unit = {
-                if (isLoggedIn && !isSyncingTasks) {
-                    viewModel.syncTasks(course.name) { res ->
-                        if (res.isSuccess) {
-                            Toast.makeText(context, "已同步該門課最新作業、測驗與問卷", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "同步失敗：${res.exceptionOrNull()?.message ?: "連線異常"}", Toast.LENGTH_SHORT).show()
+                is CourseDetailEvent.OpenLocalFile -> {
+                    try {
+                        val contentUri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            event.file
+                        )
+                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(contentUri, event.mimeType)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        val chooser = Intent.createChooser(intent, "開啟教材：「${event.title}」").apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(chooser)
+                    } catch (_: Exception) {
+                        snackbarHostState.showSnackbar("未找到可開啟此格式 (${event.fileExtension}) 的應用程式")
                     }
                 }
+                is CourseDetailEvent.OpenExternalUrl -> {
+                    val opened = openExternalUrl(context, event.url)
+                    if (!opened) {
+                        snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                    } else if (!event.noticeMessage.isNullOrBlank()) {
+                        snackbarHostState.showSnackbar(event.noticeMessage)
+                    }
+                }
+                is CourseDetailEvent.CourseDeleted -> {
+                    onNavigateBack()
+                }
             }
+        }
+    }
 
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            Column {
-                                Text(
-                                    text = course.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (course.instructor.isNotBlank()) {
-                                    Text(
-                                        text = "授課教師：${course.instructor}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+    val isLoaded = uiState is CourseDetailUiState.Success
+    LaunchedEffect(courseId, isLoaded) {
+        val success = uiState as? CourseDetailUiState.Success ?: return@LaunchedEffect
+        viewModel.autoSyncIfEmpty(
+            materialsEmpty = success.materials.isEmpty(),
+            announcementsEmpty = success.courseAnnouncements.isEmpty(),
+            tasksEmpty = success.courseTasks.isEmpty(),
+            courseName = success.course.name
+        )
+    }
+
+    MotionStateContent(
+        targetState = uiState,
+        contentKey = { it::class },
+        label = "CourseDetailState",
+        modifier = Modifier.fillMaxSize()
+    ) { state ->
+        when (state) {
+            is CourseDetailUiState.Loading -> {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = { Text("課程專區", style = MaterialTheme.typography.titleMedium) },
+                            navigationIcon = {
+                                IconButton(onClick = onNavigateBack) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "返回課程列表"
                                     )
                                 }
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = onNavigateBack) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "返回課程列表"
-                                )
-                            }
-                        },
-                        actions = {
-                            val isSyncingCurrent = when (selectedTab) {
-                                0 -> isSyncingMaterials
-                                1 -> isSyncingAnnouncements
-                                else -> isSyncingTasks
-                            }
-                            IconButton(
-                                onClick = {
-                                    when (selectedTab) {
-                                        0 -> triggerSyncMaterials()
-                                        1 -> triggerSyncAnnouncements()
-                                        else -> triggerSyncTasks()
-                                    }
-                                },
-                                enabled = !isSyncingCurrent
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = if (selectedTab == 2) "同步作業" else "同步教材",
-                                    tint = if (isSyncingCurrent) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    try {
-                                        val url = "${NttuHttpClient.BASE_URL}/course/${course.id.removePrefix("c_")}"
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {
-                                        Toast.makeText(context, "無法開啟瀏覽器", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.OpenInBrowser,
-                                    contentDescription = "開啟網頁版 eClass"
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
                         )
-                    )
-                },
-                floatingActionButton = {
-                    if (selectedTab == 0 && isLoggedIn) {
-                        FloatingActionButton(
-                            onClick = { viewModel.setShowAddMaterialDialog(true) },
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            shape = RoundedCornerShape(16.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = "新增本機教材或筆記")
-                        }
                     }
-                },
-                modifier = modifier.fillMaxSize()
-            ) { innerPadding ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    // 頂部課程概覽卡片
-                    CourseHeaderCard(
-                        course = course,
-                        materialsCount = materials.size,
-                        downloadedCount = materials.count { it.isFilePresentOnDisk },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                ) { innerPadding ->
+                    CourseListSkeleton(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
                     )
-
-                    // 分頁標籤
-                    TabRow(
-                        selectedTabIndex = selectedTab,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary
+                }
+            }
+            is CourseDetailUiState.Error -> {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = { Text("課程專區", style = MaterialTheme.typography.titleMedium) },
+                            navigationIcon = {
+                                IconButton(onClick = onNavigateBack) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "返回課程列表"
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Tab(
-                            selected = selectedTab == 0,
-                            onClick = { viewModel.onTabSelect(0) },
-                            text = { Text("課程教材 (${materials.size})", fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) }
-                        )
-                        Tab(
-                            selected = selectedTab == 1,
-                            onClick = { viewModel.onTabSelect(1) },
-                            text = { Text("公告 (${courseAnnouncements.size})", fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) }
-                        )
-                        Tab(
-                            selected = selectedTab == 2,
-                            onClick = { viewModel.onTabSelect(2) },
-                            text = { Text("作業 (${courseTasks.size})", fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) }
-                        )
-                        Tab(
-                            selected = selectedTab == 3,
-                            onClick = { viewModel.onTabSelect(3) },
-                            text = { Text("資訊", fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal) }
-                        )
-                    }
-
-                    if (isSyncingMaterials) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-
-                    when (selectedTab) {
-                        0 -> {
-                            CourseMaterialsTabContent(
-                                filteredMaterials = filteredMaterials,
-                                hasAnyMaterials = materials.isNotEmpty(),
-                                searchQuery = searchQuery,
-                                onSearchChange = { viewModel.onSearchChange(it) },
-                                selectedTypeFilter = selectedTypeFilter,
-                                onTypeFilterSelect = { viewModel.onTypeFilterSelect(it) },
-                                showOnlyDownloaded = showOnlyDownloaded,
-                                onToggleOnlyDownloaded = { viewModel.onToggleOnlyDownloaded() },
-                                downloadProgressMap = downloadProgressMap,
-                                onDownloadMaterial = { material ->
-                                    viewModel.downloadMaterial(material) { res ->
-                                        if (res.isSuccess) {
-                                            Toast.makeText(context, "「${material.title}」下載完成", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            Toast.makeText(context, "下載失敗：${res.exceptionOrNull()?.localizedMessage ?: "請稍後重試"}", Toast.LENGTH_LONG).show()
-                                        }
-                                    }
-                                },
-                                onOpenMaterial = { material ->
-                                    CourseMaterialDownloader.getDownloadedFile(material).fold(
-                                        onSuccess = { file ->
-                                            try {
-                                                val contentUri = FileProvider.getUriForFile(
-                                                    context,
-                                                    "${context.packageName}.fileprovider",
-                                                    file
-                                                )
-                                                val intent = Intent(Intent.ACTION_VIEW).apply {
-                                                    setDataAndType(contentUri, material.mimeType)
-                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                val chooser = Intent.createChooser(intent, "開啟教材：「${material.title}」").apply {
-                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                context.startActivity(chooser)
-                                            } catch (_: Exception) {
-                                                Toast.makeText(context, "未找到可開啟此格式 (${material.fileExtension}) 的應用程式", Toast.LENGTH_LONG).show()
-                                            }
-                                        },
-                                        onFailure = { error ->
-                                            Toast.makeText(context, error.message ?: "無法開啟檔案", Toast.LENGTH_SHORT).show()
-                                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = state.message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center
+                            )
+                            if (state.canRetry) {
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Button(
+                                    onClick = { viewModel.retry() },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                },
-                                onDeleteLocalFile = { material ->
-                                    viewModel.deleteDownloadedMaterial(material)
-                                    Toast.makeText(context, "已刪除「${material.title}」本機下載檔案", Toast.LENGTH_SHORT).show()
-                                },
-                                onDeleteCustomMaterial = { material ->
-                                    viewModel.deleteMaterial(material.id)
-                                    Toast.makeText(context, "已刪除自訂項目「${material.title}」", Toast.LENGTH_SHORT).show()
-                                },
-                                onSync = triggerSyncMaterials,
-                                onOpenLogin = onOpenLogin,
-                                isLoggedIn = isLoggedIn
-                            )
-                        }
-                        1 -> {
-                            CourseAnnouncementsTabContent(
-                                announcements = courseAnnouncements,
-                                onSelectAnnouncement = { viewModel.selectAnnouncementForDetail(it) }
-                            )
-                        }
-                        2 -> {
-                            CourseTasksTabContent(
-                                tasks = courseTasks,
-                                onSelectTask = { viewModel.selectTaskForDetail(it) }
-                            )
-                        }
-                        3 -> {
-                            CourseInfoTabContent(
-                                course = course,
-                                slots = courseSlots
-                            )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("重試載入")
+                                }
+                            }
                         }
                     }
                 }
             }
+            is CourseDetailUiState.Success -> {
+                val course = state.course
+                val isAnySyncing = state.isSyncingMaterials ||
+                    state.isSyncingAnnouncements ||
+                    state.isSyncingTasks
+                val isSyncingCurrent = when (state.selectedTab) {
+                    0 -> state.isSyncingMaterials
+                    1 -> state.isSyncingAnnouncements
+                    2 -> state.isSyncingTasks
+                    else -> isAnySyncing
+                }
 
-            // 公告詳情對話框
-            selectedAnnouncementForDetail?.let { announcement ->
-                AnnouncementDetailDialog(
-                    announcement = announcement,
-                    onOpenWeb = {
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("${NttuHttpClient.BASE_URL}/bulletin"))
-                            context.startActivity(intent)
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "無法開啟瀏覽器", Toast.LENGTH_SHORT).show()
+                Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    topBar = {
+                        TopAppBar(
+                            title = {
+                                Column {
+                                    Text(
+                                        text = course.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (course.instructor.isNotBlank()) {
+                                        Text(
+                                            text = "授課教師：${course.instructor}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = onNavigateBack) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "返回課程列表"
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = {
+                                        when (state.selectedTab) {
+                                            0 -> viewModel.syncMaterials()
+                                            1 -> viewModel.syncAnnouncements(course.name)
+                                            2 -> viewModel.syncTasks(course.name)
+                                            else -> viewModel.syncAll(course.name)
+                                        }
+                                    },
+                                    enabled = !isSyncingCurrent && !state.isManualCourse
+                                ) {
+                                    val refreshDesc = when (state.selectedTab) {
+                                        0 -> "同步教材"
+                                        1 -> "同步公告"
+                                        2 -> "同步作業"
+                                        else -> "同步全部課程資料"
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = refreshDesc,
+                                        tint = if (isSyncingCurrent || state.isManualCourse) {
+                                            MaterialTheme.colorScheme.outline
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (state.isManualCourse) {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("此為本機自訂課程，無對應 eClass 網頁版")
+                                            }
+                                        } else {
+                                            val url = "${NttuHttpClient.BASE_URL}/course/${course.id}"
+                                            if (!openExternalUrl(context, url)) {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                                                }
+                                            }
+                                        }
+                                    },
+                                    enabled = !state.isManualCourse
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.OpenInBrowser,
+                                        contentDescription = if (state.isManualCourse) {
+                                            "本機自訂課程無網頁版"
+                                        } else {
+                                            "開啟網頁版 eClass"
+                                        },
+                                        tint = if (state.isManualCourse) {
+                                            MaterialTheme.colorScheme.outline
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
+                        )
+                    },
+                    floatingActionButton = {
+                        if (state.selectedTab == 0) {
+                            FloatingActionButton(
+                                onClick = { viewModel.setShowAddMaterialDialog(true) },
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "新增本機教材或筆記"
+                                )
+                            }
                         }
                     },
-                    onDismiss = { viewModel.selectAnnouncementForDetail(null) }
-                )
-            }
+                    modifier = Modifier.fillMaxSize()
+                ) { innerPadding ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        CourseHeaderCard(
+                            course = course,
+                            materialsCount = state.materials.size,
+                            downloadedCount = state.downloadedCount,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
 
-            // 作業詳情對話框
-            selectedTaskForDetail?.let { task ->
-                TaskDetailDialog(
-                    task = task,
-                    course = course,
-                    onDismiss = { viewModel.selectTaskForDetail(null) }
-                )
-            }
+                        PrimaryTabRow(
+                            selectedTabIndex = state.selectedTab,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ) {
+                            Tab(
+                                selected = state.selectedTab == 0,
+                                onClick = { viewModel.onTabSelect(0) },
+                                text = {
+                                    Text(
+                                        text = "教材 (${state.materials.size})",
+                                        fontWeight = if (state.selectedTab == 0) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                            Tab(
+                                selected = state.selectedTab == 1,
+                                onClick = { viewModel.onTabSelect(1) },
+                                text = {
+                                    Text(
+                                        text = "公告 (${state.courseAnnouncements.size})",
+                                        fontWeight = if (state.selectedTab == 1) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                            Tab(
+                                selected = state.selectedTab == 2,
+                                onClick = { viewModel.onTabSelect(2) },
+                                text = {
+                                    Text(
+                                        text = "作業 (${state.taskCounts.all})",
+                                        fontWeight = if (state.selectedTab == 2) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                            Tab(
+                                selected = state.selectedTab == 3,
+                                onClick = { viewModel.onTabSelect(3) },
+                                text = {
+                                    Text(
+                                        text = "資訊",
+                                        fontWeight = if (state.selectedTab == 3) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
 
-            // 手動新增本機筆記/教材對話框
-            if (showAddMaterialDialog) {
-                AddCustomMaterialDialog(
-                    courseId = course.id,
-                    onDismiss = { viewModel.setShowAddMaterialDialog(false) },
-                    onSave = { newMaterial ->
-                        viewModel.addCustomMaterial(newMaterial)
-                        Toast.makeText(context, "已新增教材項目", Toast.LENGTH_SHORT).show()
+                        if (isAnySyncing) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+
+                        MotionTabContent(
+                            selectedTab = state.selectedTab,
+                            label = "CourseDetailTabContent",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) { tab ->
+                            when (tab) {
+                                0 -> {
+                                    CourseMaterialsTabHost(
+                                        groupedMaterials = state.groupedMaterials,
+                                        hasAnyMaterials = state.materials.isNotEmpty(),
+                                        searchQuery = searchQuery,
+                                        selectedTypeFilter = state.selectedTypeFilter,
+                                        showOnlyDownloaded = state.showOnlyDownloaded,
+                                        isManualCourse = state.isManualCourse,
+                                        downloadProgressFlow = viewModel.downloadProgressMap,
+                                        onSearchChange = { viewModel.onSearchChange(it) },
+                                        onTypeFilterSelect = { viewModel.onTypeFilterSelect(it) },
+                                        onToggleOnlyDownloaded = { viewModel.onToggleOnlyDownloaded() },
+                                        onDownloadMaterial = { viewModel.downloadMaterial(it) },
+                                        onOpenMaterial = { viewModel.openMaterial(it) },
+                                        onDeleteLocalFile = { viewModel.deleteDownloadedMaterial(it) },
+                                        onDeleteCustomMaterial = { viewModel.deleteMaterial(it.id) },
+                                        onSync = { viewModel.syncMaterials() }
+                                    )
+                                }
+                                1 -> {
+                                    CourseAnnouncementsTabContent(
+                                        announcements = state.courseAnnouncements,
+                                        onSelectAnnouncement = { viewModel.openAnnouncementDetail(it) },
+                                        onSync = { viewModel.syncAnnouncements(course.name) },
+                                        isManualCourse = state.isManualCourse
+                                    )
+                                }
+                                2 -> {
+                                    CourseTasksTabContent(
+                                        filteredTasks = state.filteredCourseTasks,
+                                        taskCounts = state.taskCounts,
+                                        selectedTypeFilter = state.taskTypeFilter,
+                                        onTypeFilterSelect = { viewModel.onTaskTypeFilterSelect(it) },
+                                        onSelectTask = { viewModel.openTaskDetail(it) },
+                                        onSync = { viewModel.syncTasks(course.name) },
+                                        isManualCourse = state.isManualCourse
+                                    )
+                                }
+                                3 -> {
+                                    CourseInfoTabContent(
+                                        course = course,
+                                        buildingName = state.buildingName,
+                                        isManualCourse = state.isManualCourse,
+                                        slots = state.courseSlots,
+                                        onDeleteCourse = { viewModel.deleteCourse() }
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
+                }
+
+                // 公告詳情 Sheet
+                state.selectedAnnouncementForDetail?.let { announcement ->
+                    val subtitle = buildList {
+                        if (announcement.courseName.isNotBlank()) add(announcement.courseName)
+                        if (announcement.date.isNotBlank()) add(announcement.date)
+                        if (announcement.author.isNotBlank()) add("發布者：${announcement.author}")
+                    }.joinToString(" · ")
+
+                    ItemDetailSheet(
+                        title = announcement.title,
+                        subtitle = subtitle,
+                        content = announcement.content.ifBlank { announcement.contentSummary },
+                        attachments = state.selectedAnnouncementAttachments,
+                        isLoading = state.isLoadingAnnouncementDetail,
+                        externalUrl = announcement.url.ifBlank {
+                            if (!state.isManualCourse) "${NttuHttpClient.BASE_URL}/bulletin" else null
+                        },
+                        onDismiss = { viewModel.selectAnnouncementForDetail(null) },
+                        onOpenUrl = { url ->
+                            if (!openExternalUrl(context, url)) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                                }
+                            }
+                        }
+                    )
+                }
+
+                // 作業/測驗/問卷詳情 Sheet
+                state.selectedTaskForDetail?.let { task ->
+                    val typeName = when (task.type) {
+                        TaskType.ASSIGNMENT -> "作業"
+                        TaskType.QUESTIONNAIRE -> "問卷"
+                        TaskType.QUIZ, TaskType.EXAM -> "測驗"
+                    }
+                    val statusText = when {
+                        task.isSubmitted -> "已繳交"
+                        task.status == TaskStatus.OVERDUE -> "未繳交 (已逾期)"
+                        else -> "未繳交"
+                    }
+                    val subtitle = buildList {
+                        add(typeName)
+                        add(if (task.dueDateTime.isNotBlank()) "截止：${task.dueDateTime}" else "無具體期限")
+                        add(statusText)
+                        task.score?.takeIf { it.isNotBlank() }?.let { add("成績：$it") }
+                    }.joinToString(" · ")
+
+                    val path = when (task.type) {
+                        TaskType.ASSIGNMENT -> "homeworkList"
+                        TaskType.QUESTIONNAIRE -> "questionnaireList"
+                        TaskType.QUIZ, TaskType.EXAM -> "examList"
+                    }
+                    val externalUrl = task.url.ifBlank {
+                        if (!state.isManualCourse) {
+                            "${NttuHttpClient.BASE_URL}/course/$path/${course.id}"
+                        } else {
+                            null
+                        }
+                    }
+
+                    ItemDetailSheet(
+                        title = task.title,
+                        subtitle = subtitle,
+                        content = task.content.ifBlank { "（尚無詳細說明，可點擊下方按鈕至 eClass 檢視）" },
+                        attachments = state.selectedTaskAttachments,
+                        isLoading = state.isLoadingTaskDetail,
+                        externalUrl = externalUrl,
+                        onDismiss = { viewModel.selectTaskForDetail(null) },
+                        onOpenUrl = { url ->
+                            if (!openExternalUrl(context, url)) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                                }
+                            }
+                        }
+                    )
+                }
+
+                // 手動新增自訂教材對話框
+                if (state.showAddMaterialDialog) {
+                    AddCustomMaterialDialog(
+                        courseId = course.id,
+                        onDismiss = { viewModel.setShowAddMaterialDialog(false) },
+                        onSave = { newMaterial -> viewModel.addCustomMaterial(newMaterial) }
+                    )
+                }
             }
         }
+    }
+}
+
+/**
+ * 將 downloadProgressFlow 收集範圍限制在教材分頁內，避免下載進度更新觸發整個 CourseDetailScreen 重組
+ */
+@Composable
+private fun CourseMaterialsTabHost(
+    groupedMaterials: ImmutableMap<String, ImmutableList<CourseMaterial>>,
+    hasAnyMaterials: Boolean,
+    searchQuery: String,
+    selectedTypeFilter: MaterialType?,
+    showOnlyDownloaded: Boolean,
+    isManualCourse: Boolean,
+    downloadProgressFlow: kotlinx.coroutines.flow.StateFlow<ImmutableMap<String, Float>>,
+    onSearchChange: (String) -> Unit,
+    onTypeFilterSelect: (MaterialType?) -> Unit,
+    onToggleOnlyDownloaded: () -> Unit,
+    onDownloadMaterial: (CourseMaterial) -> Unit,
+    onOpenMaterial: (CourseMaterial) -> Unit,
+    onDeleteLocalFile: (CourseMaterial) -> Unit,
+    onDeleteCustomMaterial: (CourseMaterial) -> Unit,
+    onSync: () -> Unit
+) {
+    val downloadProgressMap by downloadProgressFlow.collectAsStateWithLifecycle()
+
+    CourseMaterialsTabContent(
+        groupedMaterials = groupedMaterials,
+        hasAnyMaterials = hasAnyMaterials,
+        searchQuery = searchQuery,
+        onSearchChange = onSearchChange,
+        selectedTypeFilter = selectedTypeFilter,
+        onTypeFilterSelect = onTypeFilterSelect,
+        showOnlyDownloaded = showOnlyDownloaded,
+        onToggleOnlyDownloaded = onToggleOnlyDownloaded,
+        downloadProgressMap = downloadProgressMap,
+        onDownloadMaterial = onDownloadMaterial,
+        onOpenMaterial = onOpenMaterial,
+        onDeleteLocalFile = onDeleteLocalFile,
+        onDeleteCustomMaterial = onDeleteCustomMaterial,
+        onSync = onSync,
+        isManualCourse = isManualCourse
+    )
+}
+
+private fun openExternalUrl(context: Context, url: String): Boolean {
+    return try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    } catch (_: Exception) {
+        false
     }
 }

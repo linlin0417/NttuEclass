@@ -7,9 +7,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.edu.irika.nttueclass.data.local.db.AppDatabase
-import tw.edu.irika.nttueclass.data.local.db.entity.AnnouncementEntity
-import tw.edu.irika.nttueclass.data.local.db.entity.RollCallRecordEntity
-import tw.edu.irika.nttueclass.data.local.db.entity.TaskEntity
 
 class RoomMigrationTest {
 
@@ -99,5 +96,42 @@ class RoomMigrationTest {
                 assertTrue("Index $indexName must include column `$col`", matchingSql.contains("`$col`"))
             }
         }
+    }
+
+    @Test
+    fun testMigration6To7Versions() {
+        assertEquals(6, AppDatabase.MIGRATION_6_7.startVersion)
+        assertEquals(7, AppDatabase.MIGRATION_6_7.endVersion)
+    }
+
+    @Test
+    fun testMigration6To7ExecutesExpectedStatements() {
+        val executedSql = mutableListOf<String>()
+        val handler = java.lang.reflect.InvocationHandler { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedSql.add(args[0] as String)
+            }
+            null
+        }
+
+        val fakeDb = java.lang.reflect.Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java),
+            handler
+        ) as SupportSQLiteDatabase
+
+        AppDatabase.MIGRATION_6_7.migrate(fakeDb)
+
+        assertEquals(10, executedSql.size)
+        assertTrue(executedSql.any { it.contains("DROP TABLE IF EXISTS `roll_call_records`") })
+        assertTrue(executedSql.any { it.contains("CREATE TABLE IF NOT EXISTS `notified_events`") && it.contains("`eventKey`") && it.contains("`eventType`") && it.contains("`notifiedAtMillis`") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `courses` ADD COLUMN `isManual` INTEGER NOT NULL DEFAULT 0") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `timetable_slots` ADD COLUMN `isManual` INTEGER NOT NULL DEFAULT 0") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `announcements` ADD COLUMN `url` TEXT NOT NULL DEFAULT ''") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `announcements` ADD COLUMN `content` TEXT NOT NULL DEFAULT ''") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `announcements` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `announcements` ADD COLUMN `isRead` INTEGER NOT NULL DEFAULT 0") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `tasks` ADD COLUMN `content` TEXT NOT NULL DEFAULT ''") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `tasks` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'") })
     }
 }

@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.domain.model
 
+import androidx.compose.runtime.Immutable
 import tw.edu.irika.nttueclass.domain.util.ClassroomHelper
 
 enum class PeriodCategory {
@@ -10,6 +11,7 @@ enum class PeriodCategory {
     NIGHT
 }
 
+@Immutable
 data class Period(
     val periodNumber: Int,
     val periodCode: String,
@@ -21,17 +23,18 @@ data class Period(
     val timeRange: String get() = "$startTime ~ $endTime"
 }
 
-
+@Immutable
 data class TimetableSlot(
     val dayOfWeek: Int, // 1: 週一, 2: 週二, ..., 5: 週五, 6: 週六, 7: 週日
     val periodNumber: Int, // 1 ~ 14
     val courseId: String,
     val courseName: String,
     val classroom: String,
-    val instructor: String
+    val instructor: String,
+    val isManual: Boolean = false
 ) {
-    val classroomCode: String get() = ClassroomHelper.extractClassroomCode(classroom)
-    val buildingCode: String get() = ClassroomHelper.extractBuildingCode(classroom)
+    val classroomCode: String = ClassroomHelper.extractClassroomCode(classroom)
+    val buildingCode: String = ClassroomHelper.extractBuildingCode(classroom)
 }
 
 object StandardPeriods {

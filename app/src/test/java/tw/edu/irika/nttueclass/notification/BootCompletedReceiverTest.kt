@@ -1,120 +1,144 @@
 package tw.edu.irika.nttueclass.notification
 
-import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import tw.edu.irika.nttueclass.data.local.db.dao.TimetableDao
-import tw.edu.irika.nttueclass.data.local.db.entity.TimetableSlotEntity
-import java.io.IOException
+import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
+import tw.edu.irika.nttueclass.di.DispatcherProvider
+import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
+import tw.edu.irika.nttueclass.domain.auth.SessionState
+import tw.edu.irika.nttueclass.testutil.FakeContext
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BootCompletedReceiverTest {
 
-    private var daoQueryCalls = 0
+    private class FakeAuthSessionManager(var authenticated: Boolean) : IAuthSessionManager {
+        private val _state = MutableStateFlow<SessionState>(
+            if (authenticated) SessionState.Authenticated("11411188") else SessionState.LoggedOut
+        )
+        override val sessionState: StateFlow<SessionState> = _state
+        override fun isAuthenticated(): Boolean = authenticated
+        override fun currentStudentId(): String? = if (authenticated) "11411188" else null
+        override fun isAutoReloginCircuitBroken(): Boolean = false
+        override fun tripAutoReloginCircuitBreaker() {}
+        override fun resetAutoReloginCircuitBreaker() {}
+        override fun onLoginSuccess(studentId: String) { authenticated = true }
+        override fun onAuthenticating() {}
+        override fun onRefreshing(studentId: String) {}
+        override fun onRefreshSucceeded(studentId: String) {}
+        override fun onReauthRequired(studentId: String, reason: ReauthReason) { authenticated = false }
+        override fun onLockedOut(studentId: String?, unlockAtMillis: Long) { authenticated = false }
+        override fun onLoggedOut() { authenticated = false }
+    }
 
-    private fun createFakeDao(
-        slots: List<TimetableSlotEntity>,
-        shouldThrow: Boolean = false
-    ): TimetableDao {
-        val handler = InvocationHandler { _, method, args ->
-            when (method.name) {
-                "getAllSlotsList" -> {
-                    daoQueryCalls++
-                    if (shouldThrow) throw IOException("Database read failure")
-                    slots
-                }
-                "getAllSlots" -> flowOf(slots)
-                else -> null
-            }
-        }
-        return Proxy.newProxyInstance(
+    private fun testDispatchers(dispatcher: CoroutineDispatcher) = object : DispatcherProvider {
+        override val io = dispatcher
+        override val default = dispatcher
+        override val main = dispatcher
+    }
+
+    private class SpyScheduler(
+        authSessionManager: IAuthSessionManager,
+        dispatchers: DispatcherProvider,
+        private val shouldThrowOnSync: Boolean = false
+    ) : ClassReminderScheduler(
+        context = FakeContext(),
+        timetableDao = Proxy.newProxyInstance(
             TimetableDao::class.java.classLoader,
             arrayOf(TimetableDao::class.java),
-            handler
-        ) as TimetableDao
+            InvocationHandler { _, _, _ -> null }
+        ) as TimetableDao,
+        authSessionManager = authSessionManager,
+        prefsRepository = AppPreferencesRepository(FakeContext(), dispatchers),
+        dispatchers = dispatchers
+    ) {
+        var syncCalls = 0
+        var cancelAllCalls = 0
+
+        override suspend fun syncScheduleFromDb() {
+            syncCalls++
+            if (shouldThrowOnSync) throw RuntimeException("DB error")
+        }
+
+        override fun cancelAllReminders() {
+            cancelAllCalls++
+        }
     }
 
-    private fun createFakeContext(): Context {
-        return tw.edu.irika.nttueclass.testutil.FakeContext()
+    private fun buildReceiver(
+        authenticated: Boolean,
+        dispatcher: CoroutineDispatcher,
+        shouldThrowOnSync: Boolean = false
+    ): Pair<BootCompletedReceiver, SpyScheduler> {
+        val auth = FakeAuthSessionManager(authenticated)
+        val dispatchers = testDispatchers(dispatcher)
+        val spy = SpyScheduler(auth, dispatchers, shouldThrowOnSync)
+        val receiver = BootCompletedReceiver().apply {
+            authSessionManager = auth
+            classReminderScheduler = spy
+            this.dispatchers = dispatchers
+        }
+        return receiver to spy
     }
 
     @Test
-    fun testOnReceiveBootCompletedQueriesDaoAndReschedules() = runTest {
-        daoQueryCalls = 0
-        val testEntities = listOf(
-            TimetableSlotEntity("1_1", 1, 1, "c1", "微積分", "E101", "王教授"),
-            TimetableSlotEntity("1_2", 1, 2, "c1", "微積分", "E101", "王教授")
+    fun authenticatedSupportedActionsSyncScheduleFromDb() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        for (action in listOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED
+        )) {
+            val (receiver, spy) = buildReceiver(authenticated = true, dispatcher = dispatcher)
+            receiver.handleAction(action)
+            assertEquals("Expected sync for $action", 1, spy.syncCalls)
+            assertEquals("Unexpected cancel for $action", 0, spy.cancelAllCalls)
+        }
+    }
+
+    @Test
+    fun loggedOutSupportedActionCancelsAllReminders() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val (receiver, spy) = buildReceiver(authenticated = false, dispatcher = dispatcher)
+        receiver.handleAction(Intent.ACTION_BOOT_COMPLETED)
+
+        assertEquals(0, spy.syncCalls)
+        assertEquals(1, spy.cancelAllCalls)
+    }
+
+    @Test
+    fun unsupportedActionIsIgnored() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val (receiver, spy) = buildReceiver(authenticated = true, dispatcher = dispatcher)
+        receiver.handleAction("android.intent.action.AIRPLANE_MODE")
+
+        assertEquals(0, spy.syncCalls)
+        assertEquals(0, spy.cancelAllCalls)
+    }
+
+    @Test
+    fun exceptionDuringSyncIsCaughtSafely() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val (receiver, spy) = buildReceiver(
+            authenticated = true,
+            dispatcher = dispatcher,
+            shouldThrowOnSync = true
         )
-        val fakeDao = createFakeDao(testEntities)
-        val receiver = BootCompletedReceiver().apply {
-            timetableDao = fakeDao
-            coroutineDispatcher = UnconfinedTestDispatcher(testScheduler)
-        }
+        receiver.handleAction(Intent.ACTION_BOOT_COMPLETED)
 
-        val fakeContext = createFakeContext()
-        val intent = tw.edu.irika.nttueclass.testutil.FakeIntent(Intent.ACTION_BOOT_COMPLETED)
-        receiver.onReceive(fakeContext, intent)
-
-        assertEquals(1, daoQueryCalls)
-    }
-
-    @Test
-    fun testOnReceiveNonBootActionIsIgnored() = runTest {
-        daoQueryCalls = 0
-        val receiver = BootCompletedReceiver().apply {
-            timetableDao = createFakeDao(emptyList())
-            coroutineDispatcher = UnconfinedTestDispatcher(testScheduler)
-        }
-
-        val fakeContext = createFakeContext()
-        val intent = tw.edu.irika.nttueclass.testutil.FakeIntent("android.intent.action.MY_PACKAGE_REPLACED")
-        receiver.onReceive(fakeContext, intent)
-
-        assertEquals(0, daoQueryCalls)
-    }
-
-    @Test
-    fun testOnReceiveDatabaseExceptionIsCaughtSafely() = runTest {
-        daoQueryCalls = 0
-        val receiver = BootCompletedReceiver().apply {
-            timetableDao = createFakeDao(emptyList(), shouldThrow = true)
-            coroutineDispatcher = UnconfinedTestDispatcher(testScheduler)
-        }
-
-        val fakeContext = createFakeContext()
-        val intent = tw.edu.irika.nttueclass.testutil.FakeIntent(Intent.ACTION_BOOT_COMPLETED)
-        // 確保例外被防禦性捕捉，不會導致系統 BroadcastReceiver 崩潰
-        receiver.onReceive(fakeContext, intent)
-
-        assertEquals(1, daoQueryCalls)
-    }
-
-    @Test
-    fun testRescheduleTimetableRemindersReadsDaoAndSucceeds() = runTest {
-        daoQueryCalls = 0
-        val testEntities = listOf(
-            TimetableSlotEntity("1_1", 1, 1, "c1", "微積分", "E101", "王教授"),
-            TimetableSlotEntity("1_2", 1, 2, "c1", "微積分", "E101", "王教授")
-        )
-        val fakeDao = createFakeDao(testEntities)
-        val receiver = BootCompletedReceiver().apply {
-            timetableDao = fakeDao
-        }
-
-        val fakeContext = createFakeContext()
-        receiver.rescheduleTimetableReminders(fakeContext)
-
-        assertEquals(1, daoQueryCalls)
-        val retrieved = fakeDao.getAllSlotsList()
-        assertEquals(2, retrieved.size)
-        assertEquals("微積分", retrieved[0].courseName)
+        assertEquals(1, spy.syncCalls)
+        assertEquals(0, spy.cancelAllCalls)
     }
 }

@@ -4,17 +4,21 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.pass.crypto.DonationData
 import tw.edu.irika.nttueclass.pass.crypto.DonationIntegerHelper
+import tw.edu.irika.nttueclass.testutil.FakeAuthSessionManager
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
 import tw.edu.irika.nttueclass.testutil.MainDispatcherRule
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PassViewModelTest {
@@ -23,34 +27,77 @@ class PassViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private val fakeStorage = FakeSecureCredentialStorage()
+    private val fakeSessionManager = FakeAuthSessionManager()
 
     private fun createViewModel(): PassViewModel {
-        return PassViewModel(storage = fakeStorage)
+        val dispatchers = TestDispatcherProvider(
+            io = mainDispatcherRule.testDispatcher,
+            default = mainDispatcherRule.testDispatcher,
+            main = mainDispatcherRule.testDispatcher
+        )
+        return PassViewModel(
+            storage = fakeStorage,
+            authSessionManager = fakeSessionManager,
+            dispatchers = dispatchers
+        )
     }
 
     @Test
-    fun testInitialUiStateLoadsStorageCredentials() = runTest {
+    fun testInitialUiStateLoadsAuthenticatedSessionAndStorageData() = runTest {
         val testData = DonationData(coffeeCount = 2, dinnerCount = 1, isFounder = true)
         val testDonationInt = DonationIntegerHelper.encode(testData)
 
-        fakeStorage.saveCredentials("11411188", "test_pass")
         fakeStorage.saveDonationInteger(testDonationInt)
         fakeStorage.saveSpecialToken("vip_token_123")
+        fakeSessionManager.onLoginSuccess("11411188")
 
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
         }
+        advanceUntilIdle()
 
         assertTrue(viewModel.uiState.value is PassUiState.Success)
         val state = viewModel.uiState.value as PassUiState.Success
+        assertTrue(state.isAuthenticated)
         assertEquals("11411188", state.studentId)
         assertEquals("vip_token_123", state.specialToken)
         assertEquals(testDonationInt, state.donationInt)
         assertEquals(2, state.donationData.coffeeCount)
         assertTrue(state.donationData.isFounder)
         assertTrue(state.isMaxBrightness)
-        assertFalse(state.isTokenEditorOpen)
+
+        job.cancel()
+    }
+
+    @Test
+    fun testSessionTransitionUpdatesPassStateReactively() = runTest {
+        val viewModel = createViewModel()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        advanceUntilIdle()
+
+        var state = viewModel.uiState.value as PassUiState.Success
+        assertFalse(state.isAuthenticated)
+        assertNull(state.studentId)
+
+        fakeSessionManager.onLoginSuccess("11411222")
+        advanceUntilIdle()
+
+        state = viewModel.uiState.value as PassUiState.Success
+        assertTrue(state.isAuthenticated)
+        assertEquals("11411222", state.studentId)
+        assertEquals("1141122200", state.barcode1DContent)
+
+        fakeSessionManager.onLoggedOut()
+        advanceUntilIdle()
+
+        state = viewModel.uiState.value as PassUiState.Success
+        assertFalse(state.isAuthenticated)
+        assertEquals(SessionState.LoggedOut, state.sessionState)
+        assertNull(state.studentId)
+        assertEquals("", state.barcode1DContent)
 
         job.cancel()
     }
@@ -61,6 +108,7 @@ class PassViewModelTest {
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
         }
+        advanceUntilIdle()
 
         viewModel.onTabSelect(1)
         var state = viewModel.uiState.value as PassUiState.Success
@@ -78,50 +126,25 @@ class PassViewModelTest {
     }
 
     @Test
-    fun testTokenEditorSaveAndReset() = runTest {
+    fun testRefreshQrCodeReloadsDonationAndTokenFromStorage() = runTest {
+        fakeSessionManager.onLoginSuccess("11411999")
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
         }
+        advanceUntilIdle()
 
-        viewModel.toggleTokenEditor()
-        var state = viewModel.uiState.value as PassUiState.Success
-        assertTrue(state.isTokenEditorOpen)
-
-        viewModel.onTokenInputChange("  custom_token_999  ")
-        viewModel.saveToken()
-
-        state = viewModel.uiState.value as PassUiState.Success
-        assertFalse(state.isTokenEditorOpen)
-        assertEquals("custom_token_999", state.specialToken)
-        assertEquals("custom_token_999", fakeStorage.getSpecialToken())
-
-        // 重設 Token
-        viewModel.clearAndResetToken()
-        state = viewModel.uiState.value as PassUiState.Success
-        assertEquals("", state.specialToken)
-        assertEquals("", fakeStorage.getSpecialToken())
-
-        job.cancel()
-    }
-
-    @Test
-    fun testRefreshQrCodeReloadsFromStorage() = runTest {
-        val viewModel = createViewModel()
-        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            viewModel.uiState.collect()
-        }
-
-        // 外部更新儲存區 (例如登入完成或贊助更新)
-        fakeStorage.saveCredentials("11411999", "pass")
         val updatedDonation = DonationIntegerHelper.encode(DonationData(tier = 2))
         fakeStorage.saveDonationInteger(updatedDonation)
+        fakeStorage.saveSpecialToken("updated_token")
 
         viewModel.refreshQrCode()
+        advanceUntilIdle()
 
         val state = viewModel.uiState.value as PassUiState.Success
         assertEquals("11411999", state.studentId)
         assertEquals(2, state.donationData.tier)
+        assertEquals("updated_token", state.specialToken)
 
         job.cancel()
     }

@@ -103,6 +103,11 @@ kotlin {
     }
 }
 
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    metricsDestination = layout.buildDirectory.dir("compose_compiler")
+}
+
 dependencies {
     // Core & Lifecycle
     implementation(libs.androidx.core.ktx)
@@ -110,6 +115,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.collections.immutable)
 
     // Jetpack Compose
     implementation(platform(libs.androidx.compose.bom))
@@ -143,15 +149,13 @@ dependencies {
     implementation(libs.play.billing.ktx)
     implementation(libs.play.integrity)
 
-    // WorkManager
+    // WorkManager & Hilt Work
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.hilt.work)
+    ksp(libs.androidx.hilt.compiler)
 
-    // Barcode / QR Code & Camera
+    // Barcode / QR Code
     implementation(libs.zxing.core)
-    implementation(libs.androidx.camera.core)
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.androidx.camera.view)
 
     // Testing
     testImplementation(libs.junit)

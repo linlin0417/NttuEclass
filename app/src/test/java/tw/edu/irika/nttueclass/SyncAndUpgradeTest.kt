@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import tw.edu.irika.nttueclass.data.repository.EclassRepository
+import tw.edu.irika.nttueclass.data.remote.auth.ResponseAuthClassifier
 
 class SyncAndUpgradeTest {
 
@@ -21,9 +21,9 @@ class SyncAndUpgradeTest {
                 </body>
             </html>
         """.trimIndent()
-        assertTrue("Should detect id=login_form", EclassRepository.isLoginPageHtml(htmlWithLoginForm))
+        assertTrue("Should detect id=login_form", ResponseAuthClassifier.isLoginPageHtml(htmlWithLoginForm))
 
-        // 2. 含有 anticsrf 之登入中介頁面
+        // 2. 僅含有 anticsrf 不應誤判為登入頁 (已登入的 FormosaSoft 頁面也會包含 anticsrf)
         val htmlWithAnticsrf = """
             <html>
                 <body>
@@ -31,7 +31,7 @@ class SyncAndUpgradeTest {
                 </body>
             </html>
         """.trimIndent()
-        assertTrue("Should detect anticsrf token", EclassRepository.isLoginPageHtml(htmlWithAnticsrf))
+        assertFalse("anticsrf alone must not trigger login detection", ResponseAuthClassifier.isLoginPageHtml(htmlWithAnticsrf))
 
         // 3. 含有 secimg 驗證碼的登入表單
         val htmlWithSecImg = """
@@ -39,17 +39,15 @@ class SyncAndUpgradeTest {
                 <img src="/sys/libs/class/capcha/secimg.php?charLens=6" />
             </div>
         """.trimIndent()
-        assertTrue("Should detect secimg.php captcha link", EclassRepository.isLoginPageHtml(htmlWithSecImg))
+        assertTrue("Should detect secimg.php captcha link", ResponseAuthClassifier.isLoginPageHtml(htmlWithSecImg))
 
-        // 4. 一般中文登入頁特徵
+        // 4. 一般中文登入頁特徵 (標題含帳號登入或內文含請先登入)
         val htmlWithLoginKeywords = """
             <div>
-                <span>請輸入學號登入</span>
-                <span>密碼</span>
-                <span>驗證碼</span>
+                <span>請先登入以繼續</span>
             </div>
         """.trimIndent()
-        assertTrue("Should detect Chinese login keywords", EclassRepository.isLoginPageHtml(htmlWithLoginKeywords))
+        assertTrue("Should detect Chinese login keywords", ResponseAuthClassifier.isLoginPageHtml(htmlWithLoginKeywords))
 
         // 5. 正常的課表頁面不應被誤判為登入頁
         val normalTimetableHtml = """
@@ -65,11 +63,11 @@ class SyncAndUpgradeTest {
                 </tbody>
             </table>
         """.trimIndent()
-        assertFalse("Normal timetable must not be identified as login page", EclassRepository.isLoginPageHtml(normalTimetableHtml))
+        assertFalse("Normal timetable must not be identified as login page", ResponseAuthClassifier.isLoginPageHtml(normalTimetableHtml))
 
         // 6. 空字串防護
-        assertFalse("Blank HTML must return false", EclassRepository.isLoginPageHtml(""))
-        assertFalse("Whitespace HTML must return false", EclassRepository.isLoginPageHtml("   \n\t  "))
+        assertFalse("Blank HTML must return false", ResponseAuthClassifier.isLoginPageHtml(""))
+        assertFalse("Whitespace HTML must return false", ResponseAuthClassifier.isLoginPageHtml("   \n\t  "))
     }
 
     @Test

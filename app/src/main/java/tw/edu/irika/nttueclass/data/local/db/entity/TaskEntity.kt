@@ -6,6 +6,8 @@ import androidx.room.PrimaryKey
 import tw.edu.irika.nttueclass.domain.model.TaskItem
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.domain.model.TaskType
+import tw.edu.irika.nttueclass.domain.model.decodeAttachments
+import tw.edu.irika.nttueclass.domain.model.encodeAttachments
 
 @Entity(
     tableName = "tasks",
@@ -25,6 +27,8 @@ data class TaskEntity(
     val score: String?,
     val isSubmitted: Boolean,
     val url: String = "",
+    val content: String = "",
+    val attachmentsJson: String = "[]",
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     fun toDomain(): TaskItem {
@@ -47,7 +51,9 @@ data class TaskEntity(
             status = dynStatus,
             score = score,
             isSubmitted = isSubmitted,
-            url = url
+            url = url,
+            content = content,
+            attachments = decodeAttachments(attachmentsJson)
         )
     }
 
@@ -63,7 +69,9 @@ data class TaskEntity(
             status = domain.status.name,
             score = domain.score,
             isSubmitted = domain.isSubmitted,
-            url = domain.url
+            url = domain.url,
+            content = domain.content,
+            attachmentsJson = encodeAttachments(domain.attachments)
         )
     }
 }

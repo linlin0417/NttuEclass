@@ -10,7 +10,9 @@ import okhttp3.OkHttpClient
 import tw.edu.irika.nttueclass.data.local.security.SecureCredentialStorage
 import tw.edu.irika.nttueclass.data.remote.auth.AuthLockoutManager
 import tw.edu.irika.nttueclass.data.remote.auth.AuthManager
+import tw.edu.irika.nttueclass.data.remote.auth.AuthSessionManager
 import tw.edu.irika.nttueclass.data.remote.client.NttuCookieJar
+import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
 import javax.inject.Singleton
 
 @Module
@@ -31,19 +33,27 @@ object AuthModule {
 
     @Provides
     @Singleton
+    fun provideAuthSessionManager(impl: AuthSessionManager): IAuthSessionManager = impl
+
+    @Provides
+    @Singleton
     fun provideAuthManager(
         @ApplicationContext context: Context,
         client: OkHttpClient,
         cookieJar: NttuCookieJar,
         lockoutManager: AuthLockoutManager,
-        storage: SecureCredentialStorage
+        storage: SecureCredentialStorage,
+        authSessionManager: IAuthSessionManager,
+        dispatchers: DispatcherProvider
     ): AuthManager {
         return AuthManager(
             context = context,
             client = client,
             cookieJar = cookieJar,
             lockoutManager = lockoutManager,
-            secureStorage = storage
+            storage = storage,
+            authSessionManager = authSessionManager,
+            dispatchers = dispatchers
         )
     }
 }

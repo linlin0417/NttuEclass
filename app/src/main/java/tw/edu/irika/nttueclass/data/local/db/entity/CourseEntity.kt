@@ -15,6 +15,7 @@ data class CourseEntity(
     val semester: String,
     val unreadAnnouncementsCount: Int = 0,
     val pendingTasksCount: Int = 0,
+    val isManual: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 ) {
     fun toDomain(): Course = Course(
@@ -26,7 +27,8 @@ data class CourseEntity(
         credits = credits,
         semester = semester,
         unreadAnnouncementsCount = unreadAnnouncementsCount,
-        pendingTasksCount = pendingTasksCount
+        pendingTasksCount = pendingTasksCount,
+        isManual = isManual
     )
 
     companion object {
@@ -39,7 +41,8 @@ data class CourseEntity(
             credits = domain.credits,
             semester = domain.semester,
             unreadAnnouncementsCount = domain.unreadAnnouncementsCount,
-            pendingTasksCount = domain.pendingTasksCount
+            pendingTasksCount = domain.pendingTasksCount,
+            isManual = domain.isManual
         )
     }
 }

@@ -1,39 +1,43 @@
 package tw.edu.irika.nttueclass.notification
 
+import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import dagger.hilt.android.qualifiers.ApplicationContext
 import tw.edu.irika.nttueclass.MainActivity
 import tw.edu.irika.nttueclass.R
+import tw.edu.irika.nttueclass.domain.model.Announcement
+import tw.edu.irika.nttueclass.domain.model.TaskItem
+import tw.edu.irika.nttueclass.domain.model.TimetableSlot
+import javax.inject.Inject
+import javax.inject.Singleton
 
-object NotificationHelper {
+@Singleton
+open class NotificationHelper @Inject constructor(
+    @param:ApplicationContext private val context: Context
+) {
 
-    const val CHANNEL_CLASS_REMINDER = "channel_class_reminder"
-    const val CHANNEL_TASK_ALERT = "channel_task_alert"
-    const val CHANNEL_ANNOUNCEMENT = "channel_announcement"
-
-    /**
-     * 初始化 Android 8.0+ 規範的三大獨立通知渠道
-     */
-    fun createNotificationChannels(context: Context) {
+    fun createNotificationChannels() {
         val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
 
-        // 1. 課前提醒渠道 (HIGH 重要度，上課前 15 分鐘)
         val classChannel = NotificationChannel(
             CHANNEL_CLASS_REMINDER,
             "課前提醒通知",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "在上課前 15 分鐘提醒即將到來的課程名稱、教室與授課教師"
+            description = "在上課前提醒即將到來的課程名稱、教室與授課教師"
             enableVibration(true)
             enableLights(true)
         }
 
-        // 2. 作業與測驗截止預警渠道 (HIGH 重要度，截止前 24 小時與 3 小時)
         val taskChannel = NotificationChannel(
             CHANNEL_TASK_ALERT,
             "作業與測驗截止預警",
@@ -44,52 +48,54 @@ object NotificationHelper {
             enableLights(true)
         }
 
-        // 3. 課程公告更新通知 (DEFAULT 重要度，背景靜音或低音)
         val announcementChannel = NotificationChannel(
             CHANNEL_ANNOUNCEMENT,
             "課程公告更新通知",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "背景智慧同步發現新公告時發布提示"
+            description = "背景同步發現新課程公告時發布提示"
             enableVibration(false)
         }
 
+        val authChannel = NotificationChannel(
+            CHANNEL_AUTH_ALERT,
+            "帳號登入狀態提醒",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "當學校學園系統登入狀態失效需要重新驗證時發布提醒"
+            enableVibration(true)
+            enableLights(true)
+        }
+
         notificationManager.createNotificationChannels(
-            listOf(classChannel, taskChannel, announcementChannel)
+            listOf(classChannel, taskChannel, announcementChannel, authChannel)
         )
     }
 
-    /**
-     * 發布課前提醒通知
-     */
-    fun showClassReminderNotification(
-        context: Context,
-        courseName: String,
-        classroom: String,
+    open fun showClassReminderNotification(
+        slot: TimetableSlot,
         startTime: String,
-        instructor: String,
-        dayOfWeek: Int = 1,
-        periodNumber: Int = 1
+        leadMinutes: Int
     ) {
         try {
-            val notificationId = ClassReminderScheduler.getRequestCode(dayOfWeek, periodNumber)
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                notificationId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val notificationId = classReminderId(slot.dayOfWeek, slot.periodNumber)
+            val pendingIntent = createContentIntent(
+                requestCode = notificationId,
+                route = ROUTE_TIMETABLE,
+                courseId = slot.courseId.takeIf { it.isNotBlank() }
             )
+
+            val classroomText = slot.classroom.ifBlank { "未指定教室" }
+            val instructorText = slot.instructor.ifBlank { "未指定教師" }
+            val leadText = "${leadMinutes} 分鐘後開始"
 
             val notification = NotificationCompat.Builder(context, CHANNEL_CLASS_REMINDER)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("下一堂課提醒：$courseName")
-                .setContentText("$startTime 開始於 $classroom ($instructor)")
+                .setContentTitle("下一堂課提醒：${slot.courseName}")
+                .setContentText("$leadText｜$startTime 於 $classroomText ($instructorText)")
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "課程：$courseName\n開始時間：$startTime\n上課教室：$classroom\n授課教師：$instructor"
+                        "課程：${slot.courseName}\n開始時間：$startTime（$leadText）\n上課教室：$classroomText\n授課教師：$instructorText"
                     )
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -97,42 +103,38 @@ object NotificationHelper {
                 .setAutoCancel(true)
                 .build()
 
-            notifySafe(context, notificationId, notification)
+            notifySafe(notificationId, notification)
         } catch (_: Exception) {
-            // 防禦性捕捉在無效環境或非 Android 運行時之建構異常
         }
     }
 
-    /**
-     * 發布作業與測驗截止預警通知
-     */
     fun showTaskAlertNotification(
-        context: Context,
-        title: String,
-        courseName: String,
-        dueDateTime: String,
-        isUrgent: Boolean
+        task: TaskItem,
+        milestoneHours: Int
     ) {
         try {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                title.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val notificationId = taskAlertId(task.id, milestoneHours)
+            val pendingIntent = createContentIntent(
+                requestCode = notificationId,
+                route = ROUTE_TASKS,
+                courseId = task.courseId.takeIf { it.isNotBlank() }
             )
 
+            val isUrgent = milestoneHours <= 3 || task.remainingHours <= 3L
             val prefix = if (isUrgent) "【即將截止預警】" else "【作業繳交提醒】"
+            val remainingText = if (task.remainingHours <= 0L) {
+                "剩餘不到 1 小時"
+            } else {
+                "剩餘約 ${task.remainingHours} 小時"
+            }
 
             val notification = NotificationCompat.Builder(context, CHANNEL_TASK_ALERT)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("$prefix$courseName")
-                .setContentText("$title (截止時間：$dueDateTime)")
+                .setContentTitle("$prefix${task.courseName}")
+                .setContentText("${task.title}（$remainingText）")
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "項目：$title\n課程：$courseName\n截止時間：$dueDateTime\n請及早繳交以確保成績權益！"
+                        "項目：${task.title}\n課程：${task.courseName}\n截止時間：${task.dueDateTime}\n狀態：$remainingText，請及早繳交以確保成績權益！"
                     )
                 )
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -140,56 +142,177 @@ object NotificationHelper {
                 .setAutoCancel(true)
                 .build()
 
-            notifySafe(context, title.hashCode(), notification)
+            notifySafe(notificationId, notification)
         } catch (_: Exception) {
         }
     }
 
-    /**
-     * 發布最新課程公告通知
-     */
-    fun showAnnouncementNotification(
-        context: Context,
-        title: String,
-        courseName: String
-    ) {
+    fun showAnnouncementNotification(announcement: Announcement) {
         try {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            val notificationId = announcementId(announcement.id)
+            val isNumericCourseId = announcement.courseId.isNotBlank() &&
+                announcement.courseId.all { it.isDigit() }
+            val route = if (isNumericCourseId) {
+                "course_detail/${announcement.courseId}"
+            } else {
+                ROUTE_COURSES
             }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                title.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = createContentIntent(
+                requestCode = notificationId,
+                route = route,
+                courseId = announcement.courseId.takeIf { it.isNotBlank() },
+                initialTab = 1
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ANNOUNCEMENT)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("新公告：$courseName")
-                .setContentText(title)
+                .setContentTitle("新公告：${announcement.courseName}")
+                .setContentText(announcement.title)
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        announcement.contentSummary.ifBlank { announcement.title }
+                    )
+                )
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .build()
 
-            notifySafe(context, title.hashCode(), notification)
+            notifySafe(notificationId, notification)
         } catch (_: Exception) {
         }
     }
 
-    private fun notifySafe(
-        context: Context,
-        id: Int,
-        notification: android.app.Notification
-    ) {
+    fun showAnnouncementSummaryNotification(count: Int, latestTitle: String) {
         try {
+            val notificationId = ANNOUNCEMENT_SUMMARY_NOTIFICATION_ID
+            val pendingIntent = createContentIntent(
+                requestCode = notificationId,
+                route = ROUTE_COURSES,
+                initialTab = 1
+            )
+
+            val contentText = if (latestTitle.isNotBlank()) {
+                "共有 $count 則新公告，最新：$latestTitle"
+            } else {
+                "共有 $count 則未讀新公告"
+            }
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ANNOUNCEMENT)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("課程新公告 ($count)")
+                .setContentText(contentText)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
+                .setNumber(count)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .build()
+
+            notifySafe(notificationId, notification)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun showAuthReauthNotification() {
+        try {
+            val notificationId = AUTH_ALERT_NOTIFICATION_ID
+            val pendingIntent = createContentIntent(
+                requestCode = notificationId,
+                route = ROUTE_DASHBOARD
+            )
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_AUTH_ALERT)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle("學園登入已失效")
+                .setContentText("學園登入已失效，請開啟 App 重新登入")
+                .setStyle(
+                    NotificationCompat.BigTextStyle().bigText(
+                        "學園登入已失效，請開啟 App 重新登入以恢復課程資料同步與提醒。"
+                    )
+                )
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .build()
+
+            notifySafe(notificationId, notification)
+        } catch (_: Exception) {
+        }
+    }
+
+    open fun cancelAllNotifications() {
+        try {
+            NotificationManagerCompat.from(context).cancelAll()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun createContentIntent(
+        requestCode: Int,
+        route: String,
+        courseId: String? = null,
+        initialTab: Int? = null
+    ): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_NAV_ROUTE, route)
+            if (courseId != null) {
+                putExtra(EXTRA_COURSE_ID, courseId)
+            }
+            if (initialTab != null) {
+                putExtra(EXTRA_INITIAL_TAB, initialTab)
+            }
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun notifySafe(id: Int, notification: Notification) {
+        try {
+            val hasPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) return
+
             val manager = NotificationManagerCompat.from(context)
             if (manager.areNotificationsEnabled()) {
                 manager.notify(id, notification)
             }
-        } catch (e: SecurityException) {
-            // Android 13+ 權限未就緒時安全降級
+        } catch (_: SecurityException) {
         }
+    }
+
+    companion object {
+        const val CHANNEL_CLASS_REMINDER = "channel_class_reminder"
+        const val CHANNEL_TASK_ALERT = "channel_task_alert"
+        const val CHANNEL_ANNOUNCEMENT = "channel_announcement"
+        const val CHANNEL_AUTH_ALERT = "channel_auth_alert"
+
+        const val EXTRA_NAV_ROUTE = "extra_nav_route"
+        const val EXTRA_COURSE_ID = "extra_course_id"
+        const val EXTRA_INITIAL_TAB = "extra_initial_tab"
+
+        const val ROUTE_DASHBOARD = "dashboard"
+        const val ROUTE_TIMETABLE = "timetable"
+        const val ROUTE_COURSES = "courses"
+        const val ROUTE_TASKS = "tasks"
+
+        const val ANNOUNCEMENT_SUMMARY_NOTIFICATION_ID = 80001
+        const val AUTH_ALERT_NOTIFICATION_ID = 90001
+
+        fun classReminderId(dayOfWeek: Int, periodNumber: Int): Int =
+            10000 + dayOfWeek * 100 + periodNumber
+
+        fun announcementId(announcementId: String): Int =
+            30000 + (announcementId.hashCode() and 0x7FFF)
+
+        fun taskAlertId(taskId: String, milestoneHours: Int): Int =
+            50000 + ("${taskId}_$milestoneHours".hashCode() and 0x7FFF)
     }
 }

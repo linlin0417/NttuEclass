@@ -16,7 +16,9 @@ import tw.edu.irika.nttueclass.data.remote.auth.AuthLockoutManager
 import tw.edu.irika.nttueclass.data.remote.auth.AuthManager
 import tw.edu.irika.nttueclass.data.remote.client.NttuCookieJar
 import tw.edu.irika.nttueclass.domain.model.Course
+import tw.edu.irika.nttueclass.testutil.FakeAuthSessionManager
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 import tw.edu.irika.nttueclass.testutil.createFakePrefs
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
@@ -108,7 +110,9 @@ class CourseRepositoryTest {
             client = OkHttpClient(),
             cookieJar = NttuCookieJar(),
             storage = fakeStorage,
-            authManager = authManager
+            authManager = authManager,
+            authSessionManager = FakeAuthSessionManager(),
+            dispatchers = TestDispatcherProvider()
         )
     }
 
@@ -123,7 +127,8 @@ class CourseRepositoryTest {
             announcementDao = createFakeAnnouncementDao(),
             taskDao = createFakeTaskDao(),
             sessionManager = createSessionManager(),
-            storage = fakeStorage
+            storage = fakeStorage,
+            dispatchers = TestDispatcherProvider()
         )
 
         // 1. 未登入狀態 -> 回傳空清單
@@ -147,7 +152,8 @@ class CourseRepositoryTest {
             announcementDao = createFakeAnnouncementDao(),
             taskDao = createFakeTaskDao(),
             sessionManager = createSessionManager(),
-            storage = fakeStorage
+            storage = fakeStorage,
+            dispatchers = TestDispatcherProvider()
         )
 
         val newCourse = Course("c2", "CS102", "網路通訊協定", "李教授", "R401", 3, "113-1")

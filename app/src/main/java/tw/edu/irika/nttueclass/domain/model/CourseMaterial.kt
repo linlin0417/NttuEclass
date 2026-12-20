@@ -1,6 +1,10 @@
 package tw.edu.irika.nttueclass.domain.model
 
+import androidx.compose.runtime.Immutable
 import java.util.Locale
+
+fun checkMaterialFilePresent(localFilePath: String?): Boolean =
+    CourseMaterial.checkFilePresent(localFilePath)
 
 /**
  * 教材檔案類型
@@ -31,6 +35,7 @@ enum class MaterialDownloadStatus {
 /**
  * 課程教材資料領域模型
  */
+@Immutable
 data class CourseMaterial(
     val id: String,
     val courseId: String,
@@ -46,7 +51,7 @@ data class CourseMaterial(
     val localFilePath: String? = null,
     val downloadStatus: MaterialDownloadStatus = MaterialDownloadStatus.NOT_DOWNLOADED,
     val downloadProgress: Float = 0f, // 0.0f ~ 1.0f
-    val isFilePresentOnDisk: Boolean = !localFilePath.isNullOrBlank() && checkFilePresent(localFilePath)
+    val isFilePresentOnDisk: Boolean = false
 ) {
 
     /**

@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.domain.model
 
+import androidx.compose.runtime.Immutable
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -21,6 +22,7 @@ enum class TaskStatus {
     COMPLETED   // 已繳交 / 已評分
 }
 
+@Immutable
 data class TaskItem(
     val id: String,
     val courseId: String,
@@ -32,7 +34,9 @@ data class TaskItem(
     val status: TaskStatus,
     val score: String? = null,
     val isSubmitted: Boolean = false,
-    val url: String = ""
+    val url: String = "",
+    val content: String = "",
+    val attachments: List<Attachment> = emptyList()
 ) {
     companion object {
         private val ZONE_ID: ZoneId by lazy { ZoneId.systemDefault() }

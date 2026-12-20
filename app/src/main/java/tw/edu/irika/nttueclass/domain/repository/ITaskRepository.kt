@@ -7,4 +7,6 @@ interface ITaskRepository {
     fun getTasksStream(): Flow<List<TaskItem>>
     suspend fun syncTasks(): Boolean
     suspend fun syncCourseTasks(courseId: String, courseName: String = ""): Result<List<TaskItem>>
+    suspend fun fetchTaskDetail(id: String): Result<TaskItem> =
+        Result.failure(UnsupportedOperationException("Not implemented"))
 }

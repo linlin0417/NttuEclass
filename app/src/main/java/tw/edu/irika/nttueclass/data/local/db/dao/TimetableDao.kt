@@ -27,6 +27,9 @@ interface TimetableDao {
     @Query("DELETE FROM timetable_slots WHERE id = :id")
     suspend fun deleteSlotById(id: String)
 
+    @Query("DELETE FROM timetable_slots WHERE isManual = 0")
+    suspend fun deleteSyncedOnly()
+
     @Query("DELETE FROM timetable_slots")
     suspend fun deleteAll()
 }

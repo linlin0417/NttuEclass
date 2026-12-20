@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,10 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Refresh
@@ -35,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.collections.immutable.ImmutableList
 import tw.edu.irika.nttueclass.domain.model.Announcement
 
 /**
@@ -61,8 +64,11 @@ fun AnnouncementCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (announcement.isUnread) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    if (announcement.isUnread && !announcement.isRead) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
@@ -76,10 +82,14 @@ fun AnnouncementCard(
                             text = announcement.courseName,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Text(
                     text = announcement.date,
@@ -97,15 +107,16 @@ fun AnnouncementCard(
                 color = MaterialTheme.colorScheme.onSurface
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = announcement.contentSummary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (announcement.contentSummary.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = announcement.contentSummary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             if (announcement.hasAttachment) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -133,18 +144,17 @@ fun AnnouncementCard(
  */
 @Composable
 fun AnnouncementListTab(
-    filteredAnnouncements: List<Announcement>,
+    filteredAnnouncements: ImmutableList<Announcement>,
     searchQuery: String,
-    isLoggedIn: Boolean,
     onSelectAnnouncement: (Announcement) -> Unit,
     onSync: () -> Unit,
-    onOpenLogin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (filteredAnnouncements.isEmpty()) {
         Box(
             modifier = modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(32.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -167,33 +177,24 @@ fun AnnouncementListTab(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = if (searchQuery.isNotBlank()) "請嘗試更換關鍵字重新搜尋。"
-                    else if (isLoggedIn) "已登入學生帳號，請點擊下方按鈕拉取最新公告。"
-                    else "尚未登入學生帳號，請先登入以載入最新課程公告。",
+                    text = if (searchQuery.isNotBlank()) {
+                        "請嘗試更換關鍵字重新搜尋。"
+                    } else {
+                        "請點擊下方按鈕拉取最新課程公告。"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 if (searchQuery.isBlank()) {
                     Spacer(modifier = Modifier.height(20.dp))
-                    if (isLoggedIn) {
-                        Button(
-                            onClick = onSync,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("立即同步公告", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Button(
-                            onClick = onOpenLogin,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("登入帳號載入公告", fontWeight = FontWeight.Bold)
-                        }
+                    Button(
+                        onClick = onSync,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("立即同步公告", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -201,15 +202,20 @@ fun AnnouncementListTab(
     } else {
         LazyColumn(
             modifier = modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            items(filteredAnnouncements, key = { it.id }) { announcement ->
+            items(
+                items = filteredAnnouncements,
+                key = { it.id },
+                contentType = { "announcement" }
+            ) { announcement ->
                 AnnouncementCard(
                     announcement = announcement,
-                    onClick = { onSelectAnnouncement(announcement) }
+                    onClick = { onSelectAnnouncement(announcement) },
+                    modifier = Modifier.animateItem()
                 )
             }
-            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }

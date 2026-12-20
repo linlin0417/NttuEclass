@@ -15,8 +15,10 @@ import tw.edu.irika.nttueclass.data.remote.auth.AuthLockoutManager
 import tw.edu.irika.nttueclass.data.remote.auth.AuthManager
 import tw.edu.irika.nttueclass.data.remote.client.NttuCookieJar
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
+import tw.edu.irika.nttueclass.testutil.FakeAuthSessionManager
 import tw.edu.irika.nttueclass.testutil.FakeCourseRepository
 import tw.edu.irika.nttueclass.testutil.FakeSecureCredentialStorage
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
 import tw.edu.irika.nttueclass.testutil.createFakePrefs
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
@@ -96,7 +98,9 @@ class TimetableRepositoryTest {
             client = OkHttpClient(),
             cookieJar = NttuCookieJar(),
             storage = fakeStorage,
-            authManager = authManager
+            authManager = authManager,
+            authSessionManager = FakeAuthSessionManager(),
+            dispatchers = TestDispatcherProvider()
         )
     }
 
@@ -114,7 +118,8 @@ class TimetableRepositoryTest {
             courseDao = fakeCourseDao,
             sessionManager = sessionManager,
             storage = fakeStorage,
-            courseRepositoryProvider = Provider { fakeCourseRepo }
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
         )
 
         // 1. 未登入狀態 -> 應回傳空清單（離線隱私防護）
@@ -144,7 +149,8 @@ class TimetableRepositoryTest {
             courseDao = fakeCourseDao,
             sessionManager = sessionManager,
             storage = fakeStorage,
-            courseRepositoryProvider = Provider { fakeCourseRepo }
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
         )
 
         // 加入新 Slot (自動從既有 Course 補全李教授與教室)

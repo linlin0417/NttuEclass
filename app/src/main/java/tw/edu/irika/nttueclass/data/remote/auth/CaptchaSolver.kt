@@ -14,36 +14,49 @@ import java.io.IOException
 class CaptchaSolver(private val context: Context) : Closeable {
     companion object {
         private val REGEX_WHITESPACE = Regex("""\s+""")
+        private val TESSDATA_COPY_LOCK = Any()
+        private const val MIN_TRAINEDDATA_BYTES = 1_000_000L
     }
+
     private val tessDataPath: String = context.filesDir.absolutePath + "/tesseract/"
-    
+
     @Volatile
     private var tessBaseAPI: TessBaseAPI? = null
     private val apiLock = Any()
 
     suspend fun init(): Boolean = withContext(Dispatchers.IO) {
-        val dir = File(tessDataPath, "tessdata")
-        if (!dir.exists() && !dir.mkdirs()) {
-            return@withContext false
-        }
-        
-        val dataFile = File(dir, "eng.traineddata")
-        if (dataFile.exists() && dataFile.length() < 1000000) {
-            dataFile.delete() // Force update from old 279KB model to new 2.3MB model
-        }
-        
-        if (!dataFile.exists()) {
-            try {
-                context.assets.open("tessdata/eng.traineddata").use { input ->
-                    FileOutputStream(dataFile).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-            } catch (e: IOException) {
-                Log.e("CaptchaSolver", "Failed to copy traineddata", e)
-                return@withContext false
+        val copyOk = synchronized(TESSDATA_COPY_LOCK) {
+            val dir = File(tessDataPath, "tessdata")
+            if (!dir.exists() && !dir.mkdirs()) {
+                return@synchronized false
             }
+
+            val dataFile = File(dir, "eng.traineddata")
+            if (dataFile.exists() && dataFile.length() < MIN_TRAINEDDATA_BYTES) {
+                dataFile.delete() // Force update from old 279KB model to new 2.3MB model
+            }
+
+            if (!dataFile.exists()) {
+                val tempFile = File(dir, "eng.traineddata.tmp")
+                try {
+                    context.assets.open("tessdata/eng.traineddata").use { input ->
+                        FileOutputStream(tempFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (!tempFile.renameTo(dataFile)) {
+                        tempFile.copyTo(dataFile, overwrite = true)
+                        tempFile.delete()
+                    }
+                } catch (e: IOException) {
+                    runCatching { tempFile.delete() }
+                    Log.e("CaptchaSolver", "Failed to copy traineddata", e)
+                    return@synchronized false
+                }
+            }
+            true
         }
+        if (!copyOk) return@withContext false
 
         // Initialize TessBaseAPI once and reuse across attempts
         synchronized(apiLock) {
@@ -61,7 +74,7 @@ class CaptchaSolver(private val context: Context) : Closeable {
         }
         return@withContext true
     }
-    
+
     suspend fun solve(bitmap: Bitmap): String = withContext(Dispatchers.Default) {
         val api = synchronized(apiLock) { tessBaseAPI } ?: run {
             if (!init()) return@withContext ""
@@ -74,7 +87,7 @@ class CaptchaSolver(private val context: Context) : Closeable {
             val canvas = android.graphics.Canvas(whiteBgBitmap)
             canvas.drawColor(android.graphics.Color.WHITE)
             canvas.drawBitmap(bitmap, 0f, 0f, null)
-            
+
             val result = synchronized(apiLock) {
                 api.setImage(whiteBgBitmap)
                 val text = api.utF8Text ?: ""

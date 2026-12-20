@@ -1,39 +1,63 @@
 package tw.edu.irika.nttueclass
 
 import android.app.Application
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import tw.edu.irika.nttueclass.data.local.db.AppDatabase
-import tw.edu.irika.nttueclass.data.local.security.SecureCredentialStorage
+import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
 import tw.edu.irika.nttueclass.data.remote.client.NttuHttpClient
+import tw.edu.irika.nttueclass.di.DispatcherProvider
+import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
+import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
+import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
 import tw.edu.irika.nttueclass.notification.NotificationHelper
 import tw.edu.irika.nttueclass.worker.SyncWorkScheduler
+import javax.inject.Inject
 
 @HiltAndroidApp
-class NttuEclassApp : Application() {
+class NttuEclassApp : Application(), Configuration.Provider {
+
+    @Inject lateinit var workerFactory: HiltWorkerFactory
+    @Inject lateinit var notificationHelper: NotificationHelper
+    @Inject lateinit var authSessionManager: IAuthSessionManager
+    @Inject lateinit var syncWorkScheduler: SyncWorkScheduler
+    @Inject lateinit var classReminderScheduler: ClassReminderScheduler
+    @Inject lateinit var dataSyncCoordinator: IDataSyncCoordinator
+    @Inject lateinit var dispatchers: DispatcherProvider
+    @Inject lateinit var appPreferencesRepository: AppPreferencesRepository
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            .setWorkerFactory(workerFactory)
+            .build()
+
     override fun onCreate() {
         super.onCreate()
-        // 1. 初始化 Android 8.0+ 三大通知渠道
-        NotificationHelper.createNotificationChannels(this)
 
-        // 2. 初始化 Cookie 磁碟持久化儲存
-        NttuHttpClient.cookieJar.initPersistence(this)
+        // 1. 初始化所有通知渠道（課前提醒、作業預警、課程公告、帳號狀態）
+        notificationHelper.createNotificationChannels()
 
-        // 3. 啟動 WorkManager 智慧輕量背景同步 (連網且非低電量約束)
-        SyncWorkScheduler.schedulePeriodicSync(this)
+        // 2. 背景協程執行 Cookie 持久化初始化與登入狀態一致性對帳（不阻塞主執行緒）
+        CoroutineScope(SupervisorJob() + dispatchers.io).launch {
+            runCatching { NttuHttpClient.cookieJar.initPersistence(this@NttuEclassApp) }
 
-        // 4. 嚴格安全策略：若使用者未處於登入狀態，強制清除所有本地資料庫歷史舊快取與 Session
-        val storage = SecureCredentialStorage(this)
-        if (!storage.isLoggedIn()) {
-            NttuHttpClient.cookieJar.clearSession()
-            CoroutineScope(Dispatchers.IO).launch {
-                val db = AppDatabase.getInstance(this@NttuEclassApp)
-                db.timetableDao().deleteAll()
-                db.courseDao().deleteAll()
-                db.announcementDao().deleteAll()
-                db.taskDao().deleteAll()
+            if (authSessionManager.isAuthenticated()) {
+                runCatching {
+                    val notifPrefs = appPreferencesRepository.getPreferences().notifications
+                    syncWorkScheduler.schedulePeriodicSync(
+                        intervalHours = notifPrefs.syncIntervalHours,
+                        wifiOnly = notifPrefs.syncWifiOnly
+                    )
+                }
+                runCatching { classReminderScheduler.syncScheduleFromDb() }
+            } else {
+                runCatching { syncWorkScheduler.cancelPeriodicSync() }
+                runCatching { classReminderScheduler.cancelAllReminders() }
+                runCatching { notificationHelper.cancelAllNotifications() }
+                runCatching { dataSyncCoordinator.clearAllData() }
             }
         }
     }

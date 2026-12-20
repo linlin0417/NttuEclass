@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.presentation.timetable
 
+import android.content.Context
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -12,11 +13,21 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import tw.edu.irika.nttueclass.data.local.db.dao.TimetableDao
+import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
 import tw.edu.irika.nttueclass.domain.model.Course
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
+import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
+import tw.edu.irika.nttueclass.testutil.FakeAuthSessionManager
+import tw.edu.irika.nttueclass.testutil.FakeContext
 import tw.edu.irika.nttueclass.testutil.FakeCourseRepository
 import tw.edu.irika.nttueclass.testutil.FakeTimetableRepository
 import tw.edu.irika.nttueclass.testutil.MainDispatcherRule
+import tw.edu.irika.nttueclass.testutil.TestDispatcherProvider
+import java.io.File
+import java.lang.reflect.Proxy
+import java.time.DayOfWeek
+import java.time.LocalDate
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimetableViewModelTest {
@@ -26,12 +37,20 @@ class TimetableViewModelTest {
 
     private val fakeTimetableRepo = FakeTimetableRepository()
     private val fakeCourseRepo = FakeCourseRepository()
+    private val testDispatchers = TestDispatcherProvider()
+    private val fakeScheduler = FakeClassReminderScheduler()
 
-    private fun createViewModel(): TimetableViewModel {
+    private fun createViewModel(
+        today: LocalDate = LocalDate.of(2026, 10, 12) // Monday
+    ): TimetableViewModel {
         return TimetableViewModel(
             timetableRepository = fakeTimetableRepo,
-            courseRepository = fakeCourseRepo
-        )
+            courseRepository = fakeCourseRepo,
+            classReminderScheduler = fakeScheduler,
+            dispatchers = testDispatchers
+        ).apply {
+            todayProvider = { today }
+        }
     }
 
     @Test
@@ -50,7 +69,7 @@ class TimetableViewModelTest {
         assertEquals("微積分", state.slots[0].courseName)
         assertFalse(state.isWeekView)
         assertNull(state.selectedSlotForDetail)
-        assertFalse(state.showAddDialog)
+        assertEquals(SlotDialogState.Hidden, state.slotDialogState)
 
         job.cancel()
     }
@@ -77,12 +96,97 @@ class TimetableViewModelTest {
         viewModel.backToToday()
         state = viewModel.uiState.value as TimetableUiState.Success
         assertEquals(viewModel.currentDayOfWeek, state.selectedDay)
+        assertFalse(state.isWeekView)
 
         job.cancel()
     }
 
     @Test
-    fun testSlotDetailAndAddDialogControls() = runTest {
+    fun testBackToTodayResetsWeekViewAndSelectsRealSaturday() = runTest {
+        val saturday = LocalDate.of(2026, 10, 17)
+        assertEquals(DayOfWeek.SATURDAY, saturday.dayOfWeek)
+
+        val viewModel = createViewModel(today = saturday)
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        viewModel.selectDay(1)
+        viewModel.setWeekView(true)
+        var state = viewModel.uiState.value as TimetableUiState.Success
+        assertTrue(state.isWeekView)
+        assertEquals(1, state.selectedDay)
+
+        viewModel.backToToday()
+        state = viewModel.uiState.value as TimetableUiState.Success
+        assertEquals(6, viewModel.currentDayOfWeek)
+        assertEquals(6, state.selectedDay)
+        assertFalse(state.isWeekView)
+        assertTrue(state.showWeekend)
+        assertEquals(TimetableUiState.ALL_DAYS, state.visibleDays)
+
+        job.cancel()
+    }
+
+    @Test
+    fun testBackToTodayOnSundaySelectsDay7() = runTest {
+        val sunday = LocalDate.of(2026, 10, 18)
+        assertEquals(DayOfWeek.SUNDAY, sunday.dayOfWeek)
+
+        val viewModel = createViewModel(today = sunday)
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        viewModel.setWeekView(true)
+        viewModel.backToToday()
+
+        val state = viewModel.uiState.value as TimetableUiState.Success
+        assertEquals(7, viewModel.currentDayOfWeek)
+        assertEquals(7, state.selectedDay)
+        assertFalse(state.isWeekView)
+        assertTrue(state.showWeekend)
+        assertEquals(TimetableUiState.ALL_DAYS, state.visibleDays)
+
+        job.cancel()
+    }
+
+    @Test
+    fun testWeekendAutoDetectionAndToggle() = runTest {
+        val monday = LocalDate.of(2026, 10, 12)
+        val viewModel = createViewModel(today = monday)
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        viewModel.selectDay(1)
+        var state = viewModel.uiState.value as TimetableUiState.Success
+        assertFalse(state.hasWeekendSlots)
+        assertFalse(state.showWeekend)
+        assertEquals(TimetableUiState.WEEKDAYS, state.visibleDays)
+
+        // Adding a Saturday slot auto-enables 7-day mode
+        fakeTimetableRepo.slotsFlow.value = listOf(
+            TimetableSlot(6, 2, "c_sat", "週末專題", "H101", "林教授")
+        )
+        state = viewModel.uiState.value as TimetableUiState.Success
+        assertTrue(state.hasWeekendSlots)
+        assertTrue(state.showWeekend)
+        assertEquals(TimetableUiState.ALL_DAYS, state.visibleDays)
+
+        // Selecting Saturday and toggling weekend off falls back to Friday (5)
+        viewModel.selectDay(6)
+        viewModel.toggleWeekend()
+        state = viewModel.uiState.value as TimetableUiState.Success
+        assertFalse(state.showWeekend)
+        assertEquals(TimetableUiState.WEEKDAYS, state.visibleDays)
+        assertEquals(5, state.selectedDay)
+
+        job.cancel()
+    }
+
+    @Test
+    fun testSlotDialogStateNeverShowsAddAndEditSimultaneously() = runTest {
         val slot = TimetableSlot(2, 3, "c2", "演算法", "E202", "李教授")
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -92,23 +196,34 @@ class TimetableViewModelTest {
         viewModel.selectSlotForDetail(slot)
         var state = viewModel.uiState.value as TimetableUiState.Success
         assertEquals(slot, state.selectedSlotForDetail)
+        assertEquals(SlotDialogState.Hidden, state.slotDialogState)
 
+        // Open Add mode
+        viewModel.openAddDialog()
+        state = viewModel.uiState.value as TimetableUiState.Success
+        assertTrue(state.slotDialogState is SlotDialogState.Add)
+
+        // Switch directly to Edit mode — replaces Add instead of stacking both
         viewModel.openAddDialog(slot)
         state = viewModel.uiState.value as TimetableUiState.Success
-        assertTrue(state.showAddDialog)
-        assertEquals(slot, state.editingSlot)
+        assertTrue(state.slotDialogState is SlotDialogState.Edit)
+        assertEquals(slot, (state.slotDialogState as SlotDialogState.Edit).slot)
+
+        // Switch back to Add mode — replaces Edit
+        viewModel.openAddDialog()
+        state = viewModel.uiState.value as TimetableUiState.Success
+        assertTrue(state.slotDialogState is SlotDialogState.Add)
 
         viewModel.dismissAddDialog()
         state = viewModel.uiState.value as TimetableUiState.Success
-        assertFalse(state.showAddDialog)
-        assertNull(state.editingSlot)
+        assertEquals(SlotDialogState.Hidden, state.slotDialogState)
 
         job.cancel()
     }
 
     @Test
-    fun testAddOrUpdateSlotDelegatesToRepository() = runTest {
-        val slot = TimetableSlot(3, 4, "c3", "資料結構", "E303", "陳教授")
+    fun testAddSlotMarksManualAndSyncsReminders() = runTest {
+        val slot = TimetableSlot(3, 4, "c3", "資料結構", "E303", "陳教授", isManual = false)
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -118,19 +233,21 @@ class TimetableViewModelTest {
         viewModel.addOrUpdateSlot(slot)
 
         assertEquals(1, fakeTimetableRepo.addedSlots.size)
-        assertEquals(slot, fakeTimetableRepo.addedSlots[0])
+        assertEquals(slot.copy(isManual = true), fakeTimetableRepo.addedSlots[0])
+        assertTrue(fakeTimetableRepo.addedSlots[0].isManual)
+        assertEquals(1, fakeScheduler.syncCalls)
 
         val state = viewModel.uiState.value as TimetableUiState.Success
-        assertFalse(state.showAddDialog)
+        assertEquals(SlotDialogState.Hidden, state.slotDialogState)
         assertNull(state.selectedSlotForDetail)
 
         job.cancel()
     }
 
     @Test
-    fun testUpdateSlotWithChangedTimeDeletesOldSlotFirst() = runTest {
+    fun testUpdateSlotWithChangedTimeDeletesOldMarksManualAndSyncsReminders() = runTest {
         val oldSlot = TimetableSlot(1, 1, "c1", "物理", "P1", "黃教授")
-        val newSlot = TimetableSlot(1, 2, "c1", "物理", "P1", "黃教授")
+        val newSlot = TimetableSlot(1, 2, "c1", "物理", "P1", "黃教授", isManual = false)
 
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -142,13 +259,15 @@ class TimetableViewModelTest {
         assertEquals(1, fakeTimetableRepo.deletedSlots.size)
         assertEquals(1 to 1, fakeTimetableRepo.deletedSlots[0])
         assertEquals(1, fakeTimetableRepo.addedSlots.size)
-        assertEquals(newSlot, fakeTimetableRepo.addedSlots[0])
+        assertEquals(newSlot.copy(isManual = true), fakeTimetableRepo.addedSlots[0])
+        assertTrue(fakeTimetableRepo.addedSlots[0].isManual)
+        assertEquals(1, fakeScheduler.syncCalls)
 
         job.cancel()
     }
 
     @Test
-    fun testDeleteSlotDelegatesToRepository() = runTest {
+    fun testDeleteSlotDelegatesAndSyncsReminders() = runTest {
         val viewModel = createViewModel()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             viewModel.uiState.collect()
@@ -157,6 +276,30 @@ class TimetableViewModelTest {
         viewModel.deleteSlot(5, 7)
         assertEquals(1, fakeTimetableRepo.deletedSlots.size)
         assertEquals(5 to 7, fakeTimetableRepo.deletedSlots[0])
+        assertEquals(1, fakeScheduler.syncCalls)
+
+        job.cancel()
+    }
+
+    @Test
+    fun testWeekSlotsByDayAndInstructorResolution() = runTest {
+        fakeCourseRepo.coursesFlow.value = listOf(
+            Course("c1", "CS101", "線性代數", "張教授", "SEB104", 3, "115-1")
+        )
+        fakeTimetableRepo.slotsFlow.value = listOf(
+            TimetableSlot(2, 3, "c1", "線性代數", "SEB104", "")
+        )
+
+        val viewModel = createViewModel()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        viewModel.selectDay(2)
+        val state = viewModel.uiState.value as TimetableUiState.Success
+        assertEquals("張教授", state.daySlotsByPeriod[3]?.instructor)
+        assertNotNull(state.weekSlotsByDay[2]?.get(3))
+        assertEquals("張教授", state.weekSlotsByDay[2]?.get(3)?.instructor)
 
         job.cancel()
     }
@@ -193,5 +336,46 @@ class TimetableViewModelTest {
         assertTrue(err.message.contains("Fake Timetable Error"))
 
         job.cancel()
+    }
+
+    private class FakeClassReminderScheduler : ClassReminderScheduler(
+        context = sharedPrefsContext,
+        timetableDao = dummyTimetableDao,
+        authSessionManager = FakeAuthSessionManager(),
+        prefsRepository = sharedPrefsRepository,
+        dispatchers = TestDispatcherProvider()
+    ) {
+        var syncCalls = 0
+
+        override suspend fun syncScheduleFromDb() {
+            syncCalls++
+        }
+    }
+
+    private companion object {
+        val tempFilesDir: File by lazy {
+            File(System.getProperty("java.io.tmpdir"), "nttu_timetable_vm_test").apply { mkdirs() }
+        }
+
+        val sharedPrefsContext: Context by lazy {
+            object : FakeContext() {
+                override fun getApplicationContext(): Context = this
+                override fun getFilesDir(): File = tempFilesDir
+            }
+        }
+
+        val sharedPrefsRepository: AppPreferencesRepository by lazy {
+            AppPreferencesRepository(
+                context = sharedPrefsContext,
+                dispatchers = TestDispatcherProvider()
+            )
+        }
+
+        val dummyTimetableDao: TimetableDao by lazy {
+            Proxy.newProxyInstance(
+                TimetableDao::class.java.classLoader,
+                arrayOf(TimetableDao::class.java)
+            ) { _, _, _ -> null } as TimetableDao
+        }
     }
 }

@@ -3,17 +3,24 @@ package tw.edu.irika.nttueclass.presentation.timetable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.model.Course
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
 import tw.edu.irika.nttueclass.domain.repository.ITimetableRepository
+import tw.edu.irika.nttueclass.domain.util.ClassroomHelper
+import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
 import java.io.IOException
 import java.time.LocalDate
 import javax.inject.Inject
@@ -21,43 +28,49 @@ import javax.inject.Inject
 @HiltViewModel
 class TimetableViewModel @Inject constructor(
     private val timetableRepository: ITimetableRepository,
-    private val courseRepository: ICourseRepository
+    private val courseRepository: ICourseRepository,
+    private val classReminderScheduler: ClassReminderScheduler,
+    private val dispatchers: DispatcherProvider
 ) : ViewModel() {
 
-    val currentDayOfWeek: Int
-        get() = LocalDate.now().dayOfWeek.value.coerceIn(1, 5)
+    internal var todayProvider: () -> LocalDate = { LocalDate.now() }
 
-    private val _selectedDay = MutableStateFlow(LocalDate.now().dayOfWeek.value.coerceIn(1, 5))
+    val currentDayOfWeek: Int
+        get() = todayProvider().dayOfWeek.value // 1=Mon .. 7=Sun (do NOT coerce Sat/Sun!)
+
+    private val _selectedDay = MutableStateFlow(LocalDate.now().dayOfWeek.value)
     private val _isWeekView = MutableStateFlow(false)
+    private val _showWeekendOverride = MutableStateFlow<Boolean?>(null)
     private val _selectedSlotForDetail = MutableStateFlow<TimetableSlot?>(null)
-    private val _showAddDialog = MutableStateFlow(false)
-    private val _editingSlot = MutableStateFlow<TimetableSlot?>(null)
+    private val _slotDialogState = MutableStateFlow<SlotDialogState>(SlotDialogState.Hidden)
     private val _isSyncing = MutableStateFlow(false)
+
+    private var lastEffectiveShowWeekend: Boolean = LocalDate.now().dayOfWeek.value in 6..7
 
     private data class ViewControlState(
         val selectedDay: Int,
         val isWeekView: Boolean,
+        val showWeekendOverride: Boolean?,
         val selectedSlotForDetail: TimetableSlot?,
-        val showAddDialog: Boolean,
-        val editingSlot: TimetableSlot?,
+        val slotDialogState: SlotDialogState,
         val isSyncing: Boolean
     )
 
     private val controlStateFlow = combine(
         _selectedDay,
         _isWeekView,
+        _showWeekendOverride,
         _selectedSlotForDetail,
-        _showAddDialog,
-        _editingSlot
-    ) { day, weekView, detailSlot, addDialog, editSlot ->
-        Tuple5(day, weekView, detailSlot, addDialog, editSlot)
+        _slotDialogState
+    ) { day, weekView, weekendOverride, detailSlot, dialogState ->
+        Tuple5(day, weekView, weekendOverride, detailSlot, dialogState)
     }.combine(_isSyncing) { tuple, syncing ->
         ViewControlState(
             selectedDay = tuple.a,
             isWeekView = tuple.b,
-            selectedSlotForDetail = tuple.c,
-            showAddDialog = tuple.d,
-            editingSlot = tuple.e,
+            showWeekendOverride = tuple.c,
+            selectedSlotForDetail = tuple.d,
+            slotDialogState = tuple.e,
             isSyncing = syncing
         )
     }
@@ -66,28 +79,120 @@ class TimetableViewModel @Inject constructor(
         timetableRepository.getTimetableStream(),
         courseRepository.getCoursesStream(),
         controlStateFlow
-    ) { slots, courses, controls ->
+    ) { rawSlots, courses, controls ->
+        val today = currentDayOfWeek
+        val coursesById = courses.associateBy { it.id }
+
+        val resolvedSlots = rawSlots.map { slot ->
+            val instructor = resolveInstructor(slot, courses, coursesById)
+            if (instructor != slot.instructor) slot.copy(instructor = instructor) else slot
+        }.toImmutableList()
+
+        val hasWeekendSlots = resolvedSlots.any { it.dayOfWeek in 6..7 }
+        val showWeekend = controls.showWeekendOverride
+            ?: (hasWeekendSlots || today in 6..7 || controls.selectedDay in 6..7)
+        lastEffectiveShowWeekend = showWeekend
+
+        val visibleDays = if (showWeekend) {
+            TimetableUiState.ALL_DAYS
+        } else {
+            TimetableUiState.WEEKDAYS
+        }
+
+        val effectiveSelectedDay = if (!showWeekend && controls.selectedDay in 6..7) {
+            5
+        } else {
+            controls.selectedDay.coerceIn(1, 7)
+        }
+
+        val daySlots = resolvedSlots
+            .filter { it.dayOfWeek == effectiveSelectedDay }
+            .sortedBy { it.periodNumber }
+            .toImmutableList()
+
+        val daySlotsByPeriod = daySlots
+            .associateBy { it.periodNumber }
+            .toImmutableMap()
+
+        val weekSlotsByDay: ImmutableMap<Int, ImmutableMap<Int, TimetableSlot>> = resolvedSlots
+            .groupBy { it.dayOfWeek }
+            .mapValues { (_, list) -> list.associateBy { it.periodNumber }.toImmutableMap() }
+            .toImmutableMap()
+
+        val resolvedDetailSlot = controls.selectedSlotForDetail?.let { slot ->
+            val instructor = resolveInstructor(slot, courses, coursesById)
+            if (instructor != slot.instructor) slot.copy(instructor = instructor) else slot
+        }
+
+        val detailBuildingName = resolvedDetailSlot?.let { slot ->
+            val code = slot.buildingCode.ifBlank { slot.classroomCode }
+            if (code.isNotBlank()) ClassroomHelper.getBuildingName(code) else ""
+        }.orEmpty()
+
+        val resolvedDialogState = when (val dialog = controls.slotDialogState) {
+            is SlotDialogState.Edit -> {
+                val instructor = resolveInstructor(dialog.slot, courses, coursesById)
+                if (instructor != dialog.slot.instructor) {
+                    SlotDialogState.Edit(dialog.slot.copy(instructor = instructor))
+                } else {
+                    dialog
+                }
+            }
+            SlotDialogState.Add, SlotDialogState.Hidden -> dialog
+        }
+
         TimetableUiState.Success(
-            slots = slots,
-            courses = courses,
-            selectedDay = controls.selectedDay,
+            slots = resolvedSlots,
+            daySlots = daySlots,
+            daySlotsByPeriod = daySlotsByPeriod,
+            weekSlotsByDay = weekSlotsByDay,
+            visibleDays = visibleDays,
+            hasWeekendSlots = hasWeekendSlots,
+            showWeekend = showWeekend,
+            selectedDay = effectiveSelectedDay,
             isWeekView = controls.isWeekView,
-            currentDayOfWeek = currentDayOfWeek,
-            selectedSlotForDetail = controls.selectedSlotForDetail,
-            showAddDialog = controls.showAddDialog,
-            editingSlot = controls.editingSlot,
+            currentDayOfWeek = today,
+            selectedSlotForDetail = resolvedDetailSlot,
+            selectedSlotBuildingName = detailBuildingName,
+            slotDialogState = resolvedDialogState,
             isSyncing = controls.isSyncing
         ) as TimetableUiState
-    }.catch { e ->
-        emit(TimetableUiState.Error(e.message ?: "無法載入課表資料"))
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = TimetableUiState.Loading
-    )
+    }.flowOn(dispatchers.default)
+        .catch { e ->
+            emit(TimetableUiState.Error(e.message ?: "無法載入課表資料"))
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = TimetableUiState.Loading
+        )
+
+    private fun resolveInstructor(
+        slot: TimetableSlot,
+        courses: List<Course>,
+        coursesById: Map<String, Course>
+    ): String {
+        if (slot.instructor.isNotBlank()) return slot.instructor
+        coursesById[slot.courseId]?.instructor?.takeIf { it.isNotBlank() }?.let { return it }
+        if (slot.courseName.isBlank()) return ""
+        return courses.firstOrNull { c ->
+            c.name.isNotBlank() && (c.name.contains(slot.courseName) || slot.courseName.contains(c.name))
+        }?.instructor.orEmpty()
+    }
 
     fun selectDay(day: Int) {
-        _selectedDay.value = day
+        val validDay = day.coerceIn(1, 7)
+        _selectedDay.value = validDay
+        if (validDay in 6..7) {
+            _showWeekendOverride.value = true
+        }
+    }
+
+    fun toggleWeekend() {
+        val next = !lastEffectiveShowWeekend
+        _showWeekendOverride.value = next
+        if (!next && _selectedDay.value in 6..7) {
+            _selectedDay.value = 5
+        }
     }
 
     fun toggleViewMode() {
@@ -99,7 +204,12 @@ class TimetableViewModel @Inject constructor(
     }
 
     fun backToToday() {
-        _selectedDay.value = currentDayOfWeek
+        val today = currentDayOfWeek
+        _selectedDay.value = today
+        _isWeekView.value = false
+        if (today in 6..7) {
+            _showWeekendOverride.value = true
+        }
     }
 
     fun selectSlotForDetail(slot: TimetableSlot?) {
@@ -107,19 +217,23 @@ class TimetableViewModel @Inject constructor(
     }
 
     fun openAddDialog(slotToEdit: TimetableSlot? = null) {
-        _editingSlot.value = slotToEdit
-        _showAddDialog.value = true
+        _slotDialogState.value = if (slotToEdit == null) {
+            SlotDialogState.Add
+        } else {
+            SlotDialogState.Edit(slotToEdit)
+        }
     }
 
     fun dismissAddDialog() {
-        _showAddDialog.value = false
-        _editingSlot.value = null
+        _slotDialogState.value = SlotDialogState.Hidden
     }
 
     fun addOrUpdateSlot(slot: TimetableSlot) {
         viewModelScope.launch {
             try {
-                timetableRepository.addTimetableSlot(slot)
+                val manualSlot = slot.copy(isManual = true)
+                timetableRepository.addTimetableSlot(manualSlot)
+                classReminderScheduler.syncScheduleFromDb()
                 dismissAddDialog()
                 _selectedSlotForDetail.value = null
             } catch (_: Exception) {
@@ -133,7 +247,9 @@ class TimetableViewModel @Inject constructor(
                 if (updatedSlot.dayOfWeek != oldSlot.dayOfWeek || updatedSlot.periodNumber != oldSlot.periodNumber) {
                     timetableRepository.deleteTimetableSlot(oldSlot.dayOfWeek, oldSlot.periodNumber)
                 }
-                timetableRepository.addTimetableSlot(updatedSlot)
+                val manualSlot = updatedSlot.copy(isManual = true)
+                timetableRepository.addTimetableSlot(manualSlot)
+                classReminderScheduler.syncScheduleFromDb()
                 dismissAddDialog()
                 _selectedSlotForDetail.value = null
             } catch (_: Exception) {
@@ -145,6 +261,7 @@ class TimetableViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 timetableRepository.deleteTimetableSlot(dayOfWeek, periodNumber)
+                classReminderScheduler.syncScheduleFromDb()
                 _selectedSlotForDetail.value = null
             } catch (_: Exception) {
             }

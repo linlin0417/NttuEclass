@@ -89,20 +89,23 @@ fun NttuEPassScreen(
     } ?: false
 
     DisposableEffect(shouldBoostBrightness) {
-        val activity = context as? Activity
-        val layoutParams = activity?.window?.attributes
+        if (!shouldBoostBrightness) {
+            return@DisposableEffect onDispose {}
+        }
+        val window = (context as? Activity)?.window
+        val layoutParams = window?.attributes
         val originalBrightness = layoutParams?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
 
-        if (shouldBoostBrightness && layoutParams != null) {
+        if (window != null && layoutParams != null) {
             layoutParams.screenBrightness = 1.0f
-            activity.window.attributes = layoutParams
+            window.attributes = layoutParams
         }
 
         onDispose {
-            if (layoutParams != null) {
+            if (window != null && layoutParams != null) {
                 layoutParams.screenBrightness = originalBrightness
-                activity.window.attributes = layoutParams
+                window.attributes = layoutParams
             }
         }
     }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -64,7 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +98,14 @@ private val WEEKDAY_SHORT_LABELS: ImmutableList<String> = persistentListOf(
 
 private val ALL_PERIODS: ImmutableList<Period> = StandardPeriods.allPeriods.toImmutableList()
 
+private val FAB_SHAPE = RoundedCornerShape(16.dp)
+private val BUTTON_SHAPE = RoundedCornerShape(10.dp)
+private val PERIOD_BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val DAY_CARD_SHAPE = RoundedCornerShape(10.dp)
+private val STATUS_TAG_SHAPE = RoundedCornerShape(4.dp)
+private val WEEK_HEADER_SHAPE = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+private val WEEK_CELL_SHAPE = RoundedCornerShape(4.dp)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimetableScreen(
@@ -107,13 +116,16 @@ fun TimetableScreen(
     viewModel: TimetableViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
+    val bgColor = MaterialTheme.colorScheme.background
+    val isDark = remember(bgColor) { bgColor.luminance() <= 0.5f }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val showMessage: (String) -> Unit = { msg ->
-        if (onShowMessage != null) {
-            onShowMessage(msg)
-        } else {
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    val showMessage: (String) -> Unit = remember(context, onShowMessage) {
+        { msg ->
+            if (onShowMessage != null) {
+                onShowMessage(msg)
+            } else {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -239,7 +251,7 @@ fun TimetableScreen(
                         onClick = { viewModel.openAddDialog() },
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = FAB_SHAPE,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(20.dp)
@@ -347,7 +359,7 @@ private fun EmptyTimetableState(
             ) {
                 Button(
                     onClick = onAddSlot,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = BUTTON_SHAPE,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -356,7 +368,7 @@ private fun EmptyTimetableState(
                 }
                 OutlinedButton(
                     onClick = onSync,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = BUTTON_SHAPE,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -469,7 +481,9 @@ private fun DayTimelineView(
     isDark: Boolean,
     onSlotClick: (TimetableSlot) -> Unit
 ) {
+    val listState = rememberLazyListState()
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -522,7 +536,7 @@ private fun PeriodRow(
                     isNext -> MaterialTheme.colorScheme.primaryContainer
                     else -> MaterialTheme.colorScheme.surfaceVariant
                 },
-                shape = RoundedCornerShape(6.dp)
+                shape = PERIOD_BADGE_SHAPE
             ) {
                 Text(
                     text = period.label,
@@ -574,12 +588,13 @@ private fun PeriodRow(
                     .border(
                         width = borderWidth,
                         color = borderColor,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = DAY_CARD_SHAPE
                     ),
-                shape = RoundedCornerShape(10.dp),
+                shape = DAY_CARD_SHAPE,
                 colors = CardDefaults.cardColors(
                     containerColor = colorStyle.backgroundColor
-                )
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -619,7 +634,7 @@ private fun PeriodRow(
                                     } else {
                                         MaterialTheme.colorScheme.primaryContainer
                                     },
-                                    shape = RoundedCornerShape(4.dp)
+                                    shape = STATUS_TAG_SHAPE
                                 ) {
                                     Text(
                                         text = if (isActive) "上課中" else "下一節",
@@ -682,7 +697,7 @@ private fun PeriodRow(
                         } else {
                             MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
                         },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = DAY_CARD_SHAPE
                     )
                     .background(
                         color = if (isActive) {
@@ -690,7 +705,7 @@ private fun PeriodRow(
                         } else {
                             MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
                         },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = DAY_CARD_SHAPE
                     ),
                 contentAlignment = Alignment.CenterStart
             ) {
@@ -721,7 +736,9 @@ private fun WeekTableView(
 ) {
     val isSevenDays = visibleDays.size > 5
     val cellFontSize = if (isSevenDays) 9.sp else 10.sp
+    val cellLineHeight = if (isSevenDays) 11.sp else 12.sp
     val highlightedPeriodNumber = activePeriodNumber ?: nextPeriodNumber
+    val listState = rememberLazyListState()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -729,7 +746,7 @@ private fun WeekTableView(
                 .fillMaxWidth()
                 .background(
                     MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+                    shape = WEEK_HEADER_SHAPE
                 )
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -752,7 +769,7 @@ private fun WeekTableView(
                     if (isToday) {
                         Surface(
                             color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = PERIOD_BADGE_SHAPE
                         ) {
                             Text(
                                 text = label,
@@ -777,6 +794,7 @@ private fun WeekTableView(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -827,17 +845,22 @@ private fun WeekTableView(
                         val isToday = dayNum == currentDayOfWeek
                         val isHighlightedCell = isToday && highlightedPeriodNumber == period.periodNumber
                         val isActiveCell = isToday && activePeriodNumber == period.periodNumber
+                        val cellBgColor = when {
+                            isActiveCell && slot == null ->
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            isToday && slot == null ->
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.08f)
+                            else -> Color.Unspecified
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .background(
-                                    when {
-                                        isActiveCell && slot == null ->
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                                        isToday && slot == null ->
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.08f)
-                                        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                .then(
+                                    if (cellBgColor != Color.Unspecified) {
+                                        Modifier.background(cellBgColor)
+                                    } else {
+                                        Modifier
                                     }
                                 )
                                 .border(
@@ -857,8 +880,7 @@ private fun WeekTableView(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(colorStyle.backgroundColor)
+                                        .background(colorStyle.backgroundColor, shape = WEEK_CELL_SHAPE)
                                         .clickable { onSlotClick(slot) }
                                         .padding(1.dp),
                                     contentAlignment = Alignment.Center
@@ -867,7 +889,7 @@ private fun WeekTableView(
                                         text = slot.courseName,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = cellFontSize,
-                                        lineHeight = (cellFontSize.value + 2f).sp,
+                                        lineHeight = cellLineHeight,
                                         fontWeight = if (isHighlightedCell) FontWeight.Bold else FontWeight.SemiBold,
                                         color = colorStyle.textColor,
                                         maxLines = 2,

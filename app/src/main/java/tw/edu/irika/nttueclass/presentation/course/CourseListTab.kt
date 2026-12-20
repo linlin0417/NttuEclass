@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.presentation.course
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +44,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.ImmutableList
 import tw.edu.irika.nttueclass.domain.model.Course
 
+private val COURSE_CARD_SHAPE = RoundedCornerShape(14.dp)
+private val TAG_SHAPE = RoundedCornerShape(6.dp)
+private val BADGE_SHAPE = RoundedCornerShape(12.dp)
+private val ACTION_CHIP_SHAPE = RoundedCornerShape(8.dp)
+private val BUTTON_SHAPE = RoundedCornerShape(10.dp)
+
 /**
  * 個別課程卡片
  */
@@ -55,11 +63,12 @@ fun CourseCard(
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = COURSE_CARD_SHAPE,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -71,7 +80,7 @@ fun CourseCard(
                     if (course.credits > 0) {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = TAG_SHAPE
                         ) {
                             Text(
                                 text = "${course.credits} 學分",
@@ -86,7 +95,7 @@ fun CourseCard(
                     if (course.isManual) {
                         Surface(
                             color = MaterialTheme.colorScheme.tertiaryContainer,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = TAG_SHAPE
                         ) {
                             Text(
                                 text = "自訂",
@@ -111,7 +120,7 @@ fun CourseCard(
                     if (course.unreadAnnouncementsCount > 0) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = BADGE_SHAPE
                         ) {
                             Text(
                                 text = "${course.unreadAnnouncementsCount} 則新公告",
@@ -125,7 +134,7 @@ fun CourseCard(
                     if (course.pendingTasksCount > 0) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = BADGE_SHAPE
                         ) {
                             Text(
                                 text = "${course.pendingTasksCount} 項待繳",
@@ -191,7 +200,7 @@ fun CourseCard(
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = ACTION_CHIP_SHAPE,
                     modifier = Modifier.clickable { onOpenMaterials() }
                 ) {
                     Row(
@@ -276,7 +285,7 @@ fun CourseListTab(
                     ) {
                         Button(
                             onClick = onAddCourseClick,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = BUTTON_SHAPE,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -285,7 +294,7 @@ fun CourseListTab(
                         }
                         OutlinedButton(
                             onClick = onSync,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = BUTTON_SHAPE,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -297,7 +306,9 @@ fun CourseListTab(
             }
         }
     } else {
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 88.dp)
@@ -311,7 +322,7 @@ fun CourseListTab(
                     course = course,
                     onClick = { onCourseClick(course) },
                     onOpenMaterials = { onOpenMaterials(course) },
-                    modifier = Modifier.animateItem()
+                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                 )
             }
         }

@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.presentation.course.detail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
@@ -50,6 +52,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +76,45 @@ import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
 
 private val ALL_MATERIAL_TYPES: List<MaterialType> = MaterialType.entries
 
+private val MATERIAL_CARD_SHAPE = RoundedCornerShape(14.dp)
+private val BADGE_SHAPE = RoundedCornerShape(10.dp)
+private val DOWNLOADED_TAG_SHAPE = RoundedCornerShape(4.dp)
+private val PROGRESS_SHAPE = RoundedCornerShape(3.dp)
+private val ACTION_BUTTON_SHAPE = RoundedCornerShape(8.dp)
+private val SEARCH_FIELD_SHAPE = RoundedCornerShape(12.dp)
+private val BUTTON_SHAPE = RoundedCornerShape(10.dp)
+
+@Immutable
+private data class FileBadgeStyle(
+    val bgColor: Color,
+    val iconColor: Color,
+    val icon: ImageVector
+)
+
+private val BADGE_PDF = FileBadgeStyle(Color(0xFFFFEBEE), Color(0xFFD32F2F), Icons.Default.PictureAsPdf)
+private val BADGE_SLIDES = FileBadgeStyle(Color(0xFFFFF3E0), Color(0xFFE65100), Icons.Default.Slideshow)
+private val BADGE_DOCUMENT = FileBadgeStyle(Color(0xFFE3F2FD), Color(0xFF1976D2), Icons.Default.Description)
+private val BADGE_SPREADSHEET = FileBadgeStyle(Color(0xFFE8F5E9), Color(0xFF2E7D32), Icons.Default.TableChart)
+private val BADGE_ARCHIVE = FileBadgeStyle(Color(0xFFF3E5F5), Color(0xFF7B1FA2), Icons.Default.FolderZip)
+private val BADGE_VIDEO = FileBadgeStyle(Color(0xFFE0F2F1), Color(0xFF00796B), Icons.Default.VideoFile)
+private val BADGE_AUDIO = FileBadgeStyle(Color(0xFFEDE7F6), Color(0xFF512DA8), Icons.Default.AudioFile)
+private val BADGE_IMAGE = FileBadgeStyle(Color(0xFFFBE9E7), Color(0xFFD84315), Icons.Default.Image)
+private val BADGE_LINK = FileBadgeStyle(Color(0xFFE0F7FA), Color(0xFF00838F), Icons.Default.Link)
+private val BADGE_OTHER = FileBadgeStyle(Color(0xFFF5F5F5), Color(0xFF616161), Icons.Default.Description)
+
+private fun getFileBadgeStyle(type: MaterialType): FileBadgeStyle = when (type) {
+    MaterialType.PDF -> BADGE_PDF
+    MaterialType.SLIDES -> BADGE_SLIDES
+    MaterialType.DOCUMENT -> BADGE_DOCUMENT
+    MaterialType.SPREADSHEET -> BADGE_SPREADSHEET
+    MaterialType.ARCHIVE -> BADGE_ARCHIVE
+    MaterialType.VIDEO -> BADGE_VIDEO
+    MaterialType.AUDIO -> BADGE_AUDIO
+    MaterialType.IMAGE -> BADGE_IMAGE
+    MaterialType.LINK -> BADGE_LINK
+    MaterialType.OTHER -> BADGE_OTHER
+}
+
 /**
  * 檔案類型識別圖示與色彩徽章
  */
@@ -81,29 +124,18 @@ fun FileTypeBadge(
     extension: String,
     modifier: Modifier = Modifier
 ) {
-    val (bgColor, iconColor, icon) = when (type) {
-        MaterialType.PDF -> Triple(Color(0xFFFFEBEE), Color(0xFFD32F2F), Icons.Default.PictureAsPdf)
-        MaterialType.SLIDES -> Triple(Color(0xFFFFF3E0), Color(0xFFE65100), Icons.Default.Slideshow)
-        MaterialType.DOCUMENT -> Triple(Color(0xFFE3F2FD), Color(0xFF1976D2), Icons.Default.Description)
-        MaterialType.SPREADSHEET -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), Icons.Default.TableChart)
-        MaterialType.ARCHIVE -> Triple(Color(0xFFF3E5F5), Color(0xFF7B1FA2), Icons.Default.FolderZip)
-        MaterialType.VIDEO -> Triple(Color(0xFFE0F2F1), Color(0xFF00796B), Icons.Default.VideoFile)
-        MaterialType.AUDIO -> Triple(Color(0xFFEDE7F6), Color(0xFF512DA8), Icons.Default.AudioFile)
-        MaterialType.IMAGE -> Triple(Color(0xFFFBE9E7), Color(0xFFD84315), Icons.Default.Image)
-        MaterialType.LINK -> Triple(Color(0xFFE0F7FA), Color(0xFF00838F), Icons.Default.Link)
-        MaterialType.OTHER -> Triple(Color(0xFFF5F5F5), Color(0xFF616161), Icons.Default.Description)
-    }
+    val style = getFileBadgeStyle(type)
 
     Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(10.dp),
+        color = style.bgColor,
+        shape = BADGE_SHAPE,
         modifier = modifier.size(44.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = icon,
+                imageVector = style.icon,
                 contentDescription = extension.ifBlank { type.displayName },
-                tint = iconColor,
+                tint = style.iconColor,
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -159,11 +191,12 @@ fun MaterialItemCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = MATERIAL_CARD_SHAPE,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -207,7 +240,7 @@ fun MaterialItemCard(
                         if (isDownloaded) {
                             Surface(
                                 color = StatusSuccess.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(4.dp)
+                                shape = DOWNLOADED_TAG_SHAPE
                             ) {
                                 Text(
                                     text = "已下載",
@@ -283,7 +316,7 @@ fun MaterialItemCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(PROGRESS_SHAPE)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
@@ -311,7 +344,7 @@ fun MaterialItemCard(
                     if (isDownloaded) {
                         Button(
                             onClick = onOpen,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = ACTION_BUTTON_SHAPE,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -321,7 +354,7 @@ fun MaterialItemCard(
                     } else {
                         FilledTonalButton(
                             onClick = onDownload,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = ACTION_BUTTON_SHAPE,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -382,7 +415,7 @@ fun CourseMaterialsTabContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 8.dp),
-            shape = RoundedCornerShape(12.dp),
+            shape = SEARCH_FIELD_SHAPE,
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -401,8 +434,7 @@ fun CourseMaterialsTabContent(
                         onTypeFilterSelect(null)
                         if (showOnlyDownloaded) onToggleOnlyDownloaded()
                     },
-                    label = { Text("全部") },
-                    modifier = Modifier.animateItem()
+                    label = { Text("全部") }
                 )
             }
             item(key = "filter_downloaded", contentType = "filter_chip") {
@@ -416,8 +448,7 @@ fun CourseMaterialsTabContent(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text("已下載") },
-                    modifier = Modifier.animateItem()
+                    label = { Text("已下載") }
                 )
             }
             items(
@@ -430,8 +461,7 @@ fun CourseMaterialsTabContent(
                     onClick = {
                         onTypeFilterSelect(if (selectedTypeFilter == type) null else type)
                     },
-                    label = { Text(type.displayName) },
-                    modifier = Modifier.animateItem()
+                    label = { Text(type.displayName) }
                 )
             }
         }
@@ -475,7 +505,7 @@ fun CourseMaterialsTabContent(
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(
                             onClick = onSync,
-                            shape = RoundedCornerShape(10.dp)
+                            shape = BUTTON_SHAPE
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -485,7 +515,9 @@ fun CourseMaterialsTabContent(
                 }
             }
         } else {
+            val listState = rememberLazyListState()
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 88.dp)
@@ -495,7 +527,7 @@ fun CourseMaterialsTabContent(
                         ChapterSectionHeader(
                             title = chapterTitle,
                             count = chapterMaterials.size,
-                            modifier = Modifier.animateItem()
+                            modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                         )
                     }
                     items(
@@ -510,7 +542,7 @@ fun CourseMaterialsTabContent(
                             onOpen = { onOpenMaterial(material) },
                             onDelete = { onDeleteLocalFile(material) },
                             onDeleteCustom = { onDeleteCustomMaterial?.invoke(material) },
-                            modifier = Modifier.animateItem()
+                            modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                         )
                     }
                 }

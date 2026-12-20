@@ -36,6 +36,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -67,11 +68,13 @@ fun CourseScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
 
-    val showMessage: (String) -> Unit = { msg ->
-        if (onShowMessage != null) {
-            onShowMessage(msg)
-        } else {
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    val showMessage: (String) -> Unit = remember(context, onShowMessage) {
+        { msg ->
+            if (onShowMessage != null) {
+                onShowMessage(msg)
+            } else {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -211,8 +214,7 @@ fun CourseScreen(
                                     FilterChip(
                                         selected = state.selectedSemester == sem,
                                         onClick = { viewModel.onSemesterSelect(sem) },
-                                        label = { Text(sem) },
-                                        modifier = Modifier.animateItem()
+                                        label = { Text(sem) }
                                     )
                                 }
                             }

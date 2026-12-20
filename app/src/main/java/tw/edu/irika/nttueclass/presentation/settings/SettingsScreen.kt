@@ -9,6 +9,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -123,6 +124,15 @@ private val SYNC_INTERVAL_OPTIONS = listOf(
     6 to "6 小時",
     12 to "12 小時"
 )
+private val THEME_OPTIONS = listOf(
+    ThemeMode.SYSTEM to "跟隨系統",
+    ThemeMode.LIGHT to "淺色",
+    ThemeMode.DARK to "深色"
+)
+private val SettingsCardShape = RoundedCornerShape(16.dp)
+private val SettingsBannerShape = RoundedCornerShape(12.dp)
+private val SettingsButtonShape = RoundedCornerShape(8.dp)
+private val SettingsBadgeShape = RoundedCornerShape(6.dp)
 private const val PRIVACY_POLICY_URL = "https://github.com/linin017/NttuEclass/blob/main/privacy.md"
 private const val PREFS_UI_FLAGS = "nttu_ui_prefs"
 private const val KEY_NOTIF_PERMISSION_PROMPTED = "notif_permission_prompted"
@@ -190,7 +200,7 @@ fun SettingsScreen(
         }
     }
 
-    val (displayVersionName, displayVersionCode) = remember {
+    val (displayVersionName, displayVersionCode) = remember(context) {
         try {
             val pInfo = context.packageManager.getPackageInfo(
                 context.packageName,
@@ -335,7 +345,7 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Surface(
                                 color = badgeColor.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp)
+                                shape = SettingsBadgeShape
                             ) {
                                 Text(
                                     text = badgeText,
@@ -392,7 +402,7 @@ fun SettingsScreen(
                     MotionExpandable(visible = !uiState.hasNotificationPermission) {
                         Surface(
                             color = StatusWarning.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = SettingsBannerShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 12.dp)
@@ -434,7 +444,7 @@ fun SettingsScreen(
                                 ) {
                                     Button(
                                         onClick = ::requestOrOpenNotificationSettings,
-                                        shape = RoundedCornerShape(8.dp)
+                                        shape = SettingsButtonShape
                                     ) {
                                         Text(
                                             text = if (permanentlyDeniedNotif) "前往系統設定" else "開啟通知權限"
@@ -704,19 +714,14 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Medium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    val themeOptions = listOf(
-                        ThemeMode.SYSTEM to "跟隨系統",
-                        ThemeMode.LIGHT to "淺色",
-                        ThemeMode.DARK to "深色"
-                    )
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        themeOptions.forEachIndexed { index, (mode, label) ->
+                        THEME_OPTIONS.forEachIndexed { index, (mode, label) ->
                             SegmentedButton(
                                 selected = uiState.themeMode == mode,
                                 onClick = { viewModel.setThemeMode(mode) },
                                 shape = SegmentedButtonDefaults.itemShape(
                                     index = index,
-                                    count = themeOptions.size
+                                    count = THEME_OPTIONS.size
                                 )
                             ) {
                                 Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -906,11 +911,12 @@ private fun SettingsSectionCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = SettingsCardShape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Column(
             modifier = Modifier

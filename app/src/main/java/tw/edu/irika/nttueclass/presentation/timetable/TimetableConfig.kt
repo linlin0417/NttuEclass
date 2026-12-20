@@ -3,7 +3,6 @@ package tw.edu.irika.nttueclass.presentation.timetable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import kotlinx.collections.immutable.persistentListOf
-import kotlin.math.abs
 
 @Immutable
 data class CourseColorStyle(
@@ -89,26 +88,55 @@ object TimetableColors {
     // =================================================================
     // 黑暗模式：高對比純淨黑白灰階（嚴格無彩度雜染，OLED 友善）
     // =================================================================
-    private val darkIndicators = persistentListOf(
-        Color(0xFFEDEDED), // 亮白
-        Color(0xFFCCCCCC), // 淺亮灰
-        Color(0xFFAAAAAA), // 中灰
-        Color(0xFF888888), // 暗中灰
-        Color(0xFF666666), // 深灰
-        Color(0xFFB8B8B8)  // 霧銀灰
+    private val darkPalette = persistentListOf(
+        CourseColorStyle(
+            backgroundColor = Color(0xFF1E1E1E),
+            textColor = Color(0xFFEDEDED),
+            secondaryTextColor = Color(0xFFA0A0A0),
+            indicatorColor = Color(0xFFEDEDED), // 亮白
+            borderColor = Color(0xFF333333)
+        ),
+        CourseColorStyle(
+            backgroundColor = Color(0xFF1E1E1E),
+            textColor = Color(0xFFEDEDED),
+            secondaryTextColor = Color(0xFFA0A0A0),
+            indicatorColor = Color(0xFFCCCCCC), // 淺亮灰
+            borderColor = Color(0xFF333333)
+        ),
+        CourseColorStyle(
+            backgroundColor = Color(0xFF1E1E1E),
+            textColor = Color(0xFFEDEDED),
+            secondaryTextColor = Color(0xFFA0A0A0),
+            indicatorColor = Color(0xFFAAAAAA), // 中灰
+            borderColor = Color(0xFF333333)
+        ),
+        CourseColorStyle(
+            backgroundColor = Color(0xFF1E1E1E),
+            textColor = Color(0xFFEDEDED),
+            secondaryTextColor = Color(0xFFA0A0A0),
+            indicatorColor = Color(0xFF888888), // 暗中灰
+            borderColor = Color(0xFF333333)
+        ),
+        CourseColorStyle(
+            backgroundColor = Color(0xFF1E1E1E),
+            textColor = Color(0xFFEDEDED),
+            secondaryTextColor = Color(0xFFA0A0A0),
+            indicatorColor = Color(0xFF666666), // 深灰
+            borderColor = Color(0xFF333333)
+        ),
+        CourseColorStyle(
+            backgroundColor = Color(0xFF1E1E1E),
+            textColor = Color(0xFFEDEDED),
+            secondaryTextColor = Color(0xFFA0A0A0),
+            indicatorColor = Color(0xFFB8B8B8), // 霧銀灰
+            borderColor = Color(0xFF333333)
+        )
     )
 
     fun getColorStyle(courseName: String, isDark: Boolean): CourseColorStyle {
-        val hash = abs(courseName.hashCode())
+        val hash = courseName.hashCode() and 0x7fffffff
         return if (isDark) {
-            val indicator = darkIndicators[hash % darkIndicators.size]
-            CourseColorStyle(
-                backgroundColor = Color(0xFF1E1E1E),
-                textColor = Color(0xFFEDEDED),
-                secondaryTextColor = Color(0xFFA0A0A0),
-                indicatorColor = indicator,
-                borderColor = Color(0xFF333333)
-            )
+            darkPalette[hash % darkPalette.size]
         } else {
             lightPalette[hash % lightPalette.size]
         }

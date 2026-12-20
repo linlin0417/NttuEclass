@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.presentation.course.detail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Assignment
@@ -30,17 +32,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import tw.edu.irika.nttueclass.domain.model.TaskItem
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.presentation.course.TaskTypeCounts
 import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
+
+private val TASK_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val TYPE_TAG_SHAPE = RoundedCornerShape(4.dp)
+private val STATUS_BADGE_SHAPE = RoundedCornerShape(6.dp)
+private val BUTTON_SHAPE = RoundedCornerShape(10.dp)
 
 /**
  * 課程作業與測驗分頁內容 (所有計數與篩選皆由 CourseDetailViewModel 預先計算)
@@ -56,12 +65,14 @@ fun CourseTasksTabContent(
     isManualCourse: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val typeFilters = listOf(
-        "全部 (${taskCounts.all})",
-        "作業 (${taskCounts.assignment})",
-        "測驗 (${taskCounts.quiz})",
-        "問卷 (${taskCounts.questionnaire})"
-    )
+    val typeFilters = remember(taskCounts) {
+        persistentListOf(
+            "全部 (${taskCounts.all})",
+            "作業 (${taskCounts.assignment})",
+            "測驗 (${taskCounts.quiz})",
+            "問卷 (${taskCounts.questionnaire})"
+        )
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // 類型切換 Chip (作業 / 測驗 / 問卷)
@@ -89,8 +100,7 @@ fun CourseTasksTabContent(
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    ),
-                    modifier = Modifier.animateItem()
+                    )
                 )
             }
         }
@@ -119,7 +129,7 @@ fun CourseTasksTabContent(
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(
                             onClick = onSync,
-                            shape = RoundedCornerShape(10.dp)
+                            shape = BUTTON_SHAPE
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -129,7 +139,9 @@ fun CourseTasksTabContent(
                 }
             }
         } else {
+            val listState = rememberLazyListState()
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
@@ -141,12 +153,19 @@ fun CourseTasksTabContent(
                     key = { it.id },
                     contentType = { "course_task" }
                 ) { task ->
-                    val (statusLabel, statusColor) = when {
-                        task.isSubmitted -> Pair(task.score?.let { "已評分 · $it" } ?: "已繳交", StatusSuccess)
-                        task.status == TaskStatus.OVERDUE -> Pair("已逾期", MaterialTheme.colorScheme.error)
-                        task.status == TaskStatus.URGENT -> Pair(if (task.remainingHours > 0) "倒數 ${task.remainingHours}h" else "即將截止", StatusUrgent)
-                        task.status == TaskStatus.WARNING -> Pair("剩 ${task.remainingHours / 24} 天", MaterialTheme.colorScheme.primary)
-                        else -> Pair("待繳交", MaterialTheme.colorScheme.outline)
+                    val statusLabel = when {
+                        task.isSubmitted -> task.score?.let { "已評分 · $it" } ?: "已繳交"
+                        task.status == TaskStatus.OVERDUE -> "已逾期"
+                        task.status == TaskStatus.URGENT -> if (task.remainingHours > 0) "倒數 ${task.remainingHours}h" else "即將截止"
+                        task.status == TaskStatus.WARNING -> "剩 ${task.remainingHours / 24} 天"
+                        else -> "待繳交"
+                    }
+                    val statusColor = when {
+                        task.isSubmitted -> StatusSuccess
+                        task.status == TaskStatus.OVERDUE -> MaterialTheme.colorScheme.error
+                        task.status == TaskStatus.URGENT -> StatusUrgent
+                        task.status == TaskStatus.WARNING -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outline
                     }
 
                     val typeTag = when (task.type) {
@@ -159,9 +178,11 @@ fun CourseTasksTabContent(
                         onClick = { onSelectTask(task) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItem(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                            .animateItem(fadeInSpec = null, fadeOutSpec = null),
+                        shape = TASK_CARD_SHAPE,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -172,7 +193,7 @@ fun CourseTasksTabContent(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Surface(
                                         color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = RoundedCornerShape(4.dp)
+                                        shape = TYPE_TAG_SHAPE
                                     ) {
                                         Text(
                                             text = typeTag,
@@ -199,7 +220,7 @@ fun CourseTasksTabContent(
                             Spacer(modifier = Modifier.width(8.dp))
                             Surface(
                                 color = statusColor.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(6.dp)
+                                shape = STATUS_BADGE_SHAPE
                             ) {
                                 Text(
                                     text = statusLabel,

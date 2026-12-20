@@ -1,0 +1,34 @@
+# Baseline Profile for NttuEclass
+# Human-Readable Profile (HRF) rules compiled by AGP profgen.
+
+# App startup & activity shell (AOT hot + startup paths)
+Ltw/edu/irika/nttueclass/NttuEclassApp;
+HSPLtw/edu/irika/nttueclass/NttuEclassApp;->**(**)**
+Ltw/edu/irika/nttueclass/MainActivity;
+HSPLtw/edu/irika/nttueclass/MainActivity;->**(**)**
+
+# Core UI shell, navigation, motion, and theme
+Ltw/edu/irika/nttueclass/presentation/common/**;
+HSPLtw/edu/irika/nttueclass/presentation/common/**->**(**)**
+Ltw/edu/irika/nttueclass/presentation/navigation/**;
+HSPLtw/edu/irika/nttueclass/presentation/navigation/**->**(**)**
+Ltw/edu/irika/nttueclass/ui/motion/**;
+HSPLtw/edu/irika/nttueclass/ui/motion/**->**(**)**
+Ltw/edu/irika/nttueclass/ui/theme/**;
+HSPLtw/edu/irika/nttueclass/ui/theme/**->**(**)**
+
+# Core screens & interaction paths
+Ltw/edu/irika/nttueclass/presentation/dashboard/**;
+HSPLtw/edu/irika/nttueclass/presentation/dashboard/**->**(**)**
+Ltw/edu/irika/nttueclass/presentation/timetable/**;
+HSPLtw/edu/irika/nttueclass/presentation/timetable/**->**(**)**
+Ltw/edu/irika/nttueclass/presentation/course/**;
+Ltw/edu/irika/nttueclass/presentation/task/**;
+Ltw/edu/irika/nttueclass/presentation/settings/**;
+Ltw/edu/irika/nttueclass/presentation/pass/**;
+Ltw/edu/irika/nttueclass/presentation/donation/**;
+Ltw/edu/irika/nttueclass/presentation/auth/**;
+
+# Domain models & auth state
+Ltw/edu/irika/nttueclass/domain/model/**;
+Ltw/edu/irika/nttueclass/domain/auth/**;

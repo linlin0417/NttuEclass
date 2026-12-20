@@ -1,6 +1,7 @@
 package tw.edu.irika.nttueclass.presentation.donation
 
 import android.app.Activity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,11 @@ import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.data.remote.billing.BillingProducts
 import tw.edu.irika.nttueclass.pass.crypto.DonationData
 import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
+
+private val DonationCardLargeShape = RoundedCornerShape(16.dp)
+private val DonationCardMediumShape = RoundedCornerShape(14.dp)
+private val DonationSubButtonShape = RoundedCornerShape(10.dp)
+private val DonationActionButtonShape = RoundedCornerShape(8.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -376,10 +382,12 @@ private fun LiveDonationStatusCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = DonationCardLargeShape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -447,11 +455,12 @@ private fun MonthlySubscriptionCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = DonationCardLargeShape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -511,7 +520,7 @@ private fun MonthlySubscriptionCard(
                 onClick = onSubscribe,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isCurrentTier && isPriceLoaded,
-                shape = RoundedCornerShape(10.dp),
+                shape = DonationSubButtonShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
@@ -540,11 +549,12 @@ private fun TipOptionCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = DonationCardMediumShape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Row(
             modifier = Modifier
@@ -590,7 +600,7 @@ private fun TipOptionCard(
             Button(
                 onClick = onPurchase,
                 enabled = enabled,
-                shape = RoundedCornerShape(8.dp)
+                shape = DonationActionButtonShape
             ) {
                 Text(text = priceLabel, fontWeight = FontWeight.Bold)
             }
@@ -607,10 +617,12 @@ private fun PermanentBadgeCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = DonationCardMediumShape,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
-        )
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Row(
             modifier = Modifier
@@ -649,7 +661,7 @@ private fun PermanentBadgeCard(
             Button(
                 onClick = onUnlock,
                 enabled = !isUnlocked && isPriceLoaded,
-                shape = RoundedCornerShape(8.dp)
+                shape = DonationActionButtonShape
             ) {
                 Text(
                     text = if (isUnlocked) "已永久解鎖" else priceLabel,
@@ -668,7 +680,9 @@ private fun DonationSecurityCard(
 ) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp)
+        shape = DonationCardMediumShape,
+        elevation = CardDefaults.outlinedCardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

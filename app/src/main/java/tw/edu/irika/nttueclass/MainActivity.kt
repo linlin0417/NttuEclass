@@ -1,6 +1,7 @@
 package tw.edu.irika.nttueclass
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,6 +31,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            window.setFrameRateBoostOnTouchEnabled(true)
+        }
         parseDeepLink(intent)
         setContent {
             val targetState = deepLinkTarget.collectAsStateWithLifecycle()

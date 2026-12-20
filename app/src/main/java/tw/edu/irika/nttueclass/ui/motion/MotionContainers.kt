@@ -18,6 +18,75 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import kotlin.math.roundToInt
 
+private val NoSizeAnimationTransform = SizeTransform(clip = false) { _, _ -> snap() }
+
+private val ReducedFadeIn = fadeIn(animationSpec = MotionTokens.fadeSpec(MotionTokens.ReducedFade))
+private val ReducedFadeOut = fadeOut(animationSpec = MotionTokens.fadeSpec(MotionTokens.ReducedFade))
+
+private val StateFadeIn = fadeIn(animationSpec = MotionTokens.fadeSpec(MotionTokens.TabCrossfade))
+private val StateFadeOut = fadeOut(animationSpec = MotionTokens.fadeSpec(MotionTokens.TabCrossfade))
+
+private val TabSlideInSpec = MotionTokens.slideOffsetSpec(
+    durationMs = MotionTokens.TabCrossfade,
+    easing = MotionTokens.EmphasizedDecelerate
+)
+private val TabFadeInSpec = MotionTokens.fadeSpec(
+    durationMs = MotionTokens.TabCrossfade,
+    easing = MotionTokens.EmphasizedDecelerate
+)
+private val TabSlideOutSpec = MotionTokens.slideOffsetSpec(
+    durationMs = MotionTokens.Fast,
+    easing = MotionTokens.EmphasizedAccelerate
+)
+private val TabFadeOutSpec = MotionTokens.fadeSpec(
+    durationMs = MotionTokens.Fast,
+    easing = MotionTokens.EmphasizedAccelerate
+)
+
+private val TabForwardEnter = slideInHorizontally(
+    animationSpec = TabSlideInSpec,
+    initialOffsetX = { fullWidth -> (fullWidth * MotionTokens.DrillInSlideFraction).roundToInt() }
+) + fadeIn(animationSpec = TabFadeInSpec)
+
+private val TabForwardExit = slideOutHorizontally(
+    animationSpec = TabSlideOutSpec,
+    targetOffsetX = { fullWidth -> -(fullWidth * MotionTokens.DrillInParallaxFraction).roundToInt() }
+) + fadeOut(animationSpec = TabFadeOutSpec)
+
+private val TabBackwardEnter = slideInHorizontally(
+    animationSpec = TabSlideInSpec,
+    initialOffsetX = { fullWidth -> -(fullWidth * MotionTokens.DrillInSlideFraction).roundToInt() }
+) + fadeIn(animationSpec = TabFadeInSpec)
+
+private val TabBackwardExit = slideOutHorizontally(
+    animationSpec = TabSlideOutSpec,
+    targetOffsetX = { fullWidth -> (fullWidth * MotionTokens.DrillInParallaxFraction).roundToInt() }
+) + fadeOut(animationSpec = TabFadeOutSpec)
+
+private val ExpandEnterTransition = expandVertically(
+    animationSpec = tween(
+        durationMillis = MotionTokens.Medium,
+        easing = MotionTokens.EmphasizedDecelerate
+    )
+) + fadeIn(
+    animationSpec = MotionTokens.fadeSpec(
+        durationMs = MotionTokens.Fast,
+        easing = MotionTokens.EmphasizedDecelerate
+    )
+)
+
+private val ExpandExitTransition = shrinkVertically(
+    animationSpec = tween(
+        durationMillis = MotionTokens.Fast,
+        easing = MotionTokens.EmphasizedAccelerate
+    )
+) + fadeOut(
+    animationSpec = MotionTokens.fadeSpec(
+        durationMs = MotionTokens.Fast,
+        easing = MotionTokens.EmphasizedAccelerate
+    )
+)
+
 /**
  * Smoothly crossfades between discrete UI states (e.g. Loading / Error / Empty / Success)
  * without animating layout container size.
@@ -31,15 +100,14 @@ fun <T> MotionStateContent(
     content: @Composable AnimatedContentScope.(T) -> Unit
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val durationMs = if (reducedMotion) MotionTokens.ReducedFade else MotionTokens.TabCrossfade
 
     AnimatedContent(
         targetState = targetState,
         modifier = modifier,
         transitionSpec = {
-            (fadeIn(animationSpec = MotionTokens.fadeSpec(durationMs)) togetherWith
-                fadeOut(animationSpec = MotionTokens.fadeSpec(durationMs)))
-                .using(SizeTransform(clip = false) { _, _ -> snap() })
+            val enter = if (reducedMotion) ReducedFadeIn else StateFadeIn
+            val exit = if (reducedMotion) ReducedFadeOut else StateFadeOut
+            (enter togetherWith exit).using(NoSizeAnimationTransform)
         },
         contentKey = contentKey,
         label = label,
@@ -65,43 +133,11 @@ fun MotionTabContent(
         modifier = modifier,
         transitionSpec = {
             if (reducedMotion) {
-                (fadeIn(animationSpec = MotionTokens.fadeSpec(MotionTokens.ReducedFade)) togetherWith
-                    fadeOut(animationSpec = MotionTokens.fadeSpec(MotionTokens.ReducedFade)))
-                    .using(SizeTransform(clip = false) { _, _ -> snap() })
+                (ReducedFadeIn togetherWith ReducedFadeOut).using(NoSizeAnimationTransform)
+            } else if (targetState > initialState) {
+                (TabForwardEnter togetherWith TabForwardExit).using(NoSizeAnimationTransform)
             } else {
-                val forward = targetState > initialState
-                val enter = slideInHorizontally(
-                    animationSpec = MotionTokens.slideOffsetSpec(
-                        durationMs = MotionTokens.TabCrossfade,
-                        easing = MotionTokens.EmphasizedDecelerate
-                    ),
-                    initialOffsetX = { fullWidth ->
-                        val offset = (fullWidth * MotionTokens.DrillInSlideFraction).roundToInt()
-                        if (forward) offset else -offset
-                    }
-                ) + fadeIn(
-                    animationSpec = MotionTokens.fadeSpec(
-                        durationMs = MotionTokens.TabCrossfade,
-                        easing = MotionTokens.EmphasizedDecelerate
-                    )
-                )
-                val exit = slideOutHorizontally(
-                    animationSpec = MotionTokens.slideOffsetSpec(
-                        durationMs = MotionTokens.Fast,
-                        easing = MotionTokens.EmphasizedAccelerate
-                    ),
-                    targetOffsetX = { fullWidth ->
-                        val offset = (fullWidth * MotionTokens.DrillInParallaxFraction).roundToInt()
-                        if (forward) -offset else offset
-                    }
-                ) + fadeOut(
-                    animationSpec = MotionTokens.fadeSpec(
-                        durationMs = MotionTokens.Fast,
-                        easing = MotionTokens.EmphasizedAccelerate
-                    )
-                )
-                (enter togetherWith exit)
-                    .using(SizeTransform(clip = false) { _, _ -> snap() })
+                (TabBackwardEnter togetherWith TabBackwardExit).using(NoSizeAnimationTransform)
             }
         },
         label = label,
@@ -124,36 +160,8 @@ fun MotionExpandable(
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = if (reducedMotion) {
-            fadeIn(animationSpec = MotionTokens.fadeSpec(MotionTokens.ReducedFade))
-        } else {
-            expandVertically(
-                animationSpec = tween(
-                    durationMillis = MotionTokens.Medium,
-                    easing = MotionTokens.EmphasizedDecelerate
-                )
-            ) + fadeIn(
-                animationSpec = MotionTokens.fadeSpec(
-                    durationMs = MotionTokens.Fast,
-                    easing = MotionTokens.EmphasizedDecelerate
-                )
-            )
-        },
-        exit = if (reducedMotion) {
-            fadeOut(animationSpec = MotionTokens.fadeSpec(MotionTokens.ReducedFade))
-        } else {
-            shrinkVertically(
-                animationSpec = tween(
-                    durationMillis = MotionTokens.Fast,
-                    easing = MotionTokens.EmphasizedAccelerate
-                )
-            ) + fadeOut(
-                animationSpec = MotionTokens.fadeSpec(
-                    durationMs = MotionTokens.Fast,
-                    easing = MotionTokens.EmphasizedAccelerate
-                )
-            )
-        },
+        enter = if (reducedMotion) ReducedFadeIn else ExpandEnterTransition,
+        exit = if (reducedMotion) ReducedFadeOut else ExpandExitTransition,
         content = content
     )
 }

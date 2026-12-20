@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.presentation.course.detail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.ImmutableList
 import tw.edu.irika.nttueclass.domain.model.Announcement
+
+private val ANNOUNCEMENT_CARD_SHAPE = RoundedCornerShape(12.dp)
+private val BUTTON_SHAPE = RoundedCornerShape(10.dp)
 
 /**
  * 課程公告分頁內容
@@ -72,7 +77,7 @@ fun CourseAnnouncementsTabContent(
                     Spacer(modifier = Modifier.height(20.dp))
                     Button(
                         onClick = onSync,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = BUTTON_SHAPE
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -82,7 +87,9 @@ fun CourseAnnouncementsTabContent(
             }
         }
     } else {
+        val listState = rememberLazyListState()
         LazyColumn(
+            state = listState,
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -96,9 +103,11 @@ fun CourseAnnouncementsTabContent(
                     onClick = { onSelectAnnouncement(ann) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        .animateItem(fadeInSpec = null, fadeOutSpec = null),
+                    shape = ANNOUNCEMENT_CARD_SHAPE,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(

@@ -1,6 +1,7 @@
 package tw.edu.irika.nttueclass.presentation.task
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +43,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,11 +61,14 @@ import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.presentation.common.ItemDetailSheet
 import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
 import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
-import tw.edu.irika.nttueclass.ui.motion.MotionTabContent
 import tw.edu.irika.nttueclass.ui.motion.TaskListSkeleton
 import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
 import tw.edu.irika.nttueclass.ui.theme.StatusWarning
+
+private val TASK_CARD_SHAPE = RoundedCornerShape(14.dp)
+private val TAG_SHAPE = RoundedCornerShape(6.dp)
+private val BUTTON_SHAPE = RoundedCornerShape(10.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,14 +80,17 @@ fun TaskScreen(
     viewModel: TaskViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
+    val bgColor = MaterialTheme.colorScheme.background
+    val isDark = remember(bgColor) { bgColor.luminance() <= 0.5f }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    val showMessage: (String) -> Unit = { msg ->
-        if (onShowMessage != null) {
-            onShowMessage(msg)
-        } else {
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    val showMessage: (String) -> Unit = remember(context, onShowMessage) {
+        { msg ->
+            if (onShowMessage != null) {
+                onShowMessage(msg)
+            } else {
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -126,7 +135,7 @@ fun TaskScreen(
                             Spacer(modifier = Modifier.height(16.dp))
                             Button(
                                 onClick = { viewModel.retry() },
-                                shape = RoundedCornerShape(10.dp)
+                                shape = BUTTON_SHAPE
                             ) {
                                 Icon(
                                     Icons.Default.Refresh,
@@ -197,109 +206,108 @@ fun TaskScreen(
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ),
-                                modifier = Modifier.animateItem()
+                                )
                             )
                         }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    MotionTabContent(
-                        selectedTab = state.selectedCategory,
-                        label = "TaskCategoryContent",
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(state.selectedCategory, state.selectedFilter) {
+                        listState.scrollToItem(0)
+                    }
+
+                    PullToRefreshBox(
+                        isRefreshing = effectiveSyncing,
+                        onRefresh = onSync,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                    ) { _ ->
-                        PullToRefreshBox(
-                            isRefreshing = effectiveSyncing,
-                            onRefresh = onSync,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            if (state.filteredTasks.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .verticalScroll(rememberScrollState())
-                                        .padding(32.dp),
-                                    contentAlignment = Alignment.Center
+                    ) {
+                        if (state.filteredTasks.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(32.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
                                 ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = if (state.isCurrentCategoryEmpty) {
-                                                Icons.Default.EventBusy
-                                            } else {
-                                                Icons.Default.CheckCircle
-                                            },
-                                            contentDescription = null,
-                                            tint = if (state.isCurrentCategoryEmpty) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                            } else {
-                                                StatusSuccess
-                                            },
-                                            modifier = Modifier.size(56.dp)
-                                        )
-                                        Spacer(modifier = Modifier.height(16.dp))
-                                        Text(
-                                            text = if (state.isCurrentCategoryEmpty) {
-                                                "目前尚無${state.categoryName}"
-                                            } else {
-                                                "太棒了！本分類目前沒有待辦事項"
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = if (state.isCurrentCategoryEmpty) {
-                                                "請點擊下方按鈕同步臺東大學最新${state.categoryName}。"
-                                            } else {
-                                                "所選篩選條件下目前無${state.categoryName}項目。"
-                                            },
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        if (state.isCurrentCategoryEmpty) {
-                                            Spacer(modifier = Modifier.height(20.dp))
-                                            Button(
-                                                onClick = onSync,
-                                                shape = RoundedCornerShape(10.dp)
-                                            ) {
-                                                Icon(
-                                                    Icons.Default.Refresh,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("立即同步", fontWeight = FontWeight.Bold)
-                                            }
+                                    Icon(
+                                        imageVector = if (state.isCurrentCategoryEmpty) {
+                                            Icons.Default.EventBusy
+                                        } else {
+                                            Icons.Default.CheckCircle
+                                        },
+                                        contentDescription = null,
+                                        tint = if (state.isCurrentCategoryEmpty) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        } else {
+                                            StatusSuccess
+                                        },
+                                        modifier = Modifier.size(56.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = if (state.isCurrentCategoryEmpty) {
+                                            "目前尚無${state.categoryName}"
+                                        } else {
+                                            "太棒了！本分類目前沒有待辦事項"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = if (state.isCurrentCategoryEmpty) {
+                                            "請點擊下方按鈕同步臺東大學最新${state.categoryName}。"
+                                        } else {
+                                            "所選篩選條件下目前無${state.categoryName}項目。"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (state.isCurrentCategoryEmpty) {
+                                        Spacer(modifier = Modifier.height(20.dp))
+                                        Button(
+                                            onClick = onSync,
+                                            shape = BUTTON_SHAPE
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("立即同步", fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                    contentPadding = PaddingValues(bottom = 24.dp)
-                                ) {
-                                    items(
-                                        items = state.filteredTasks,
-                                        key = { it.id },
-                                        contentType = { "task" }
-                                    ) { task ->
-                                        TaskCard(
-                                            task = task,
-                                            isDark = isDark,
-                                            onClick = { viewModel.openTaskDetail(task) },
-                                            modifier = Modifier.animateItem()
-                                        )
-                                    }
+                            }
+                        } else {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(bottom = 24.dp)
+                            ) {
+                                items(
+                                    items = state.filteredTasks,
+                                    key = { it.id },
+                                    contentType = { "task" }
+                                ) { task ->
+                                    TaskCard(
+                                        task = task,
+                                        isDark = isDark,
+                                        onClick = { viewModel.openTaskDetail(task) },
+                                        modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                    )
                                 }
                             }
                         }
@@ -398,11 +406,12 @@ private fun TaskCard(
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = TASK_CARD_SHAPE,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -416,7 +425,7 @@ private fun TaskCard(
                 ) {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(6.dp)
+                        shape = TAG_SHAPE
                     ) {
                         Text(
                             text = typeTag,
@@ -441,7 +450,7 @@ private fun TaskCard(
 
                 Surface(
                     color = statusColor.copy(alpha = 0.15f),
-                    shape = RoundedCornerShape(6.dp)
+                    shape = TAG_SHAPE
                 ) {
                     Text(
                         text = statusLabel,

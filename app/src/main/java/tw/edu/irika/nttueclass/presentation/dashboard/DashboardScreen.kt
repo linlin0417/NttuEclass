@@ -1,5 +1,6 @@
 package tw.edu.irika.nttueclass.presentation.dashboard
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +60,11 @@ import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
 import tw.edu.irika.nttueclass.ui.theme.StatusWarning
 
 private const val COURSES_ANNOUNCEMENTS_TAB = 1
+
+private val CARD_SHAPE = RoundedCornerShape(16.dp)
+private val STATUS_CHIP_SHAPE = RoundedCornerShape(8.dp)
+private val URGENT_TASK_INNER_SHAPE = RoundedCornerShape(10.dp)
+private val STATUS_BADGE_SHAPE = RoundedCornerShape(6.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,6 +128,7 @@ fun DashboardScreen(
 
             is DashboardUiState.Success -> {
                 val refreshing = isSyncing || state.isSyncing
+                val listState = rememberLazyListState()
 
                 PullToRefreshBox(
                     isRefreshing = refreshing,
@@ -128,6 +136,7 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 16.dp),
@@ -147,8 +156,7 @@ fun DashboardScreen(
                         if (state.sessionState is SessionState.LoggedOut) {
                             item(key = "login_cta", contentType = "cta_card") {
                                 LoginCtaCard(
-                                    onOpenLogin = onOpenLogin,
-                                    modifier = Modifier.animateItem()
+                                    onOpenLogin = onOpenLogin
                                 )
                             }
                         }
@@ -158,15 +166,13 @@ fun DashboardScreen(
                                 nextClass = state.nextClass,
                                 hasClassesToday = state.todayClasses.isNotEmpty(),
                                 isScheduleEmpty = state.isScheduleEmpty,
-                                onClick = onNavigateToTimetable,
-                                modifier = Modifier.animateItem()
+                                onClick = onNavigateToTimetable
                             )
                         }
 
                         item(key = "pass_banner", contentType = "banner") {
                             NttuPassBanner(
-                                onOpenPass = onNavigateToPass,
-                                modifier = Modifier.animateItem()
+                                onOpenPass = onNavigateToPass
                             )
                         }
 
@@ -174,16 +180,14 @@ fun DashboardScreen(
                             UrgentTasksCard(
                                 urgentTask = state.urgentTask,
                                 hasTasks = state.hasTasks,
-                                onClick = onNavigateToTasks,
-                                modifier = Modifier.animateItem()
+                                onClick = onNavigateToTasks
                             )
                         }
 
                         item(key = "latest_notices", contentType = "card") {
                             LatestNoticesCard(
                                 notices = state.latestNotices,
-                                onClick = { onNavigateToCourses(COURSES_ANNOUNCEMENTS_TAB) },
-                                modifier = Modifier.animateItem()
+                                onClick = { onNavigateToCourses(COURSES_ANNOUNCEMENTS_TAB) }
                             )
                         }
 
@@ -230,10 +234,11 @@ private fun LoginCtaCard(
         modifier = modifier
             .fillMaxWidth()
             .pressScaleFeedback(interactionSource),
-        shape = RoundedCornerShape(16.dp),
+        shape = CARD_SHAPE,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
-        )
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier
@@ -299,11 +304,12 @@ private fun NextClassCard(
         modifier = modifier
             .fillMaxWidth()
             .pressScaleFeedback(interactionSource),
-        shape = RoundedCornerShape(16.dp),
+        shape = CARD_SHAPE,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             when {
@@ -441,7 +447,7 @@ private fun StatusChip(
         } else {
             MaterialTheme.colorScheme.surfaceVariant
         },
-        shape = RoundedCornerShape(8.dp)
+        shape = STATUS_CHIP_SHAPE
     ) {
         Text(
             text = label,
@@ -469,10 +475,11 @@ private fun NttuPassBanner(
         modifier = modifier
             .fillMaxWidth()
             .pressScaleFeedback(interactionSource),
-        shape = RoundedCornerShape(16.dp),
+        shape = CARD_SHAPE,
         colors = CardDefaults.outlinedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant
-        )
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Row(
             modifier = Modifier
@@ -534,11 +541,12 @@ private fun UrgentTasksCard(
         modifier = modifier
             .fillMaxWidth()
             .pressScaleFeedback(interactionSource),
-        shape = RoundedCornerShape(16.dp),
+        shape = CARD_SHAPE,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -590,7 +598,7 @@ private fun UrgentTasksCard(
                 else -> {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = URGENT_TASK_INNER_SHAPE
                     ) {
                         Row(
                             modifier = Modifier
@@ -625,7 +633,7 @@ private fun UrgentTasksCard(
                             }
                             Surface(
                                 color = statusColor.copy(alpha = 0.15f),
-                                shape = RoundedCornerShape(6.dp)
+                                shape = STATUS_BADGE_SHAPE
                             ) {
                                 Text(
                                     text = urgentTask.statusLabel,
@@ -656,11 +664,12 @@ private fun LatestNoticesCard(
         modifier = modifier
             .fillMaxWidth()
             .pressScaleFeedback(interactionSource),
-        shape = RoundedCornerShape(16.dp),
+        shape = CARD_SHAPE,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(

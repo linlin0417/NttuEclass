@@ -28,6 +28,7 @@ import java.io.File
 import java.lang.reflect.Proxy
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimetableViewModelTest {
@@ -41,7 +42,8 @@ class TimetableViewModelTest {
     private val fakeScheduler = FakeClassReminderScheduler()
 
     private fun createViewModel(
-        today: LocalDate = LocalDate.of(2026, 10, 12) // Monday
+        today: LocalDate = LocalDate.of(2026, 10, 12), // Monday
+        nowTime: LocalTime = LocalTime.of(12, 0)
     ): TimetableViewModel {
         return TimetableViewModel(
             timetableRepository = fakeTimetableRepo,
@@ -50,6 +52,7 @@ class TimetableViewModelTest {
             dispatchers = testDispatchers
         ).apply {
             todayProvider = { today }
+            nowTimeProvider = { nowTime }
         }
     }
 
@@ -321,6 +324,44 @@ class TimetableViewModelTest {
             callbackFailed = res.isFailure
         }
         assertTrue(callbackFailed)
+    }
+
+    @Test
+    fun testActiveAndNextPeriodHighlight() = runTest {
+        fakeTimetableRepo.slotsFlow.value = listOf(
+            TimetableSlot(1, 2, "c1", "線性代數", "E101", "張教授"),
+            TimetableSlot(1, 4, "c2", "演算法", "E202", "李教授")
+        )
+
+        // During period 2 (09:10 - 10:00) -> active=2, next scheduled=4
+        val vmActive = createViewModel(nowTime = LocalTime.of(9, 30))
+        val jobActive = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vmActive.uiState.collect()
+        }
+        val activeState = vmActive.uiState.value as TimetableUiState.Success
+        assertEquals(2, activeState.activePeriodNumber)
+        assertEquals(4, activeState.nextPeriodNumber)
+        jobActive.cancel()
+
+        // Break before period 2 -> active=null, next scheduled=2
+        val vmBreak = createViewModel(nowTime = LocalTime.of(9, 5))
+        val jobBreak = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vmBreak.uiState.collect()
+        }
+        val breakState = vmBreak.uiState.value as TimetableUiState.Success
+        assertNull(breakState.activePeriodNumber)
+        assertEquals(2, breakState.nextPeriodNumber)
+        jobBreak.cancel()
+
+        // After all classes end -> active=null, next=null
+        val vmAfter = createViewModel(nowTime = LocalTime.of(22, 30))
+        val jobAfter = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vmAfter.uiState.collect()
+        }
+        val afterState = vmAfter.uiState.value as TimetableUiState.Success
+        assertNull(afterState.activePeriodNumber)
+        assertNull(afterState.nextPeriodNumber)
+        jobAfter.cancel()
     }
 
     @Test

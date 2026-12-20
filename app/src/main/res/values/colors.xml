@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Theme window colors managed by Compose Material 3 -->
+    <!-- Theme window colors matched to ui/theme/Color.kt -->
+    <color name="window_background_light">#F8FAFC</color>
     <color name="window_background_dark">#121212</color>
+
+    <!-- Notification accent color (PacificBlue) -->
+    <color name="notification_accent">#0591C6</color>
 </resources>

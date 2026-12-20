@@ -8,14 +8,16 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
+import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class SyncWorkScheduler @Inject constructor(
+open class SyncWorkScheduler @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    private val prefsRepository: AppPreferencesRepository
+    private val prefsRepository: AppPreferencesRepository,
+    private val authSessionManager: IAuthSessionManager
 ) {
 
     /**
@@ -23,7 +25,7 @@ class SyncWorkScheduler @Inject constructor(
      * - intervalHours <= 0 時取消背景同步。
      * - 使用 ExistingPeriodicWorkPolicy.UPDATE 確保設定變更即時生效。
      */
-    fun schedulePeriodicSync(intervalHours: Int, wifiOnly: Boolean) {
+    open fun schedulePeriodicSync(intervalHours: Int, wifiOnly: Boolean) {
         if (intervalHours <= 0) {
             cancelPeriodicSync()
             return
@@ -49,7 +51,11 @@ class SyncWorkScheduler @Inject constructor(
         )
     }
 
-    suspend fun syncScheduleFromPrefs() {
+    open suspend fun syncScheduleFromPrefs() {
+        if (!authSessionManager.isAuthenticated()) {
+            cancelPeriodicSync()
+            return
+        }
         val notifPrefs = prefsRepository.getPreferences().notifications
         schedulePeriodicSync(
             intervalHours = notifPrefs.syncIntervalHours,
@@ -57,7 +63,7 @@ class SyncWorkScheduler @Inject constructor(
         )
     }
 
-    fun cancelPeriodicSync() {
+    open fun cancelPeriodicSync() {
         WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
     }
 

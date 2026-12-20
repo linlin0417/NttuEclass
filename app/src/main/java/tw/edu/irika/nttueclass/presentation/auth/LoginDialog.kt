@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -35,7 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -69,12 +74,23 @@ fun LoginDialog(
     var studentId by remember(prefillStudentId) { mutableStateOf(prefillStudentId) }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    val passwordFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
 
     val isLocked = successState?.isLockedOut ?: false
     val remainingAttempts = successState?.remainingAttempts ?: 5
     val shouldWarn = successState?.shouldWarn ?: false
     val isLoading = successState?.isLoggingIn ?: false
     val errorMessage = successState?.loginErrorMessage
+    val canSubmit = !isLoading && !isLocked && studentId.isNotBlank() && password.isNotBlank()
+    val triggerLogin: () -> Unit = {
+        if (canSubmit) {
+            focusManager.clearFocus()
+            authViewModel.login(studentId, password) { loggedInId ->
+                onLoginSuccess(loggedInId)
+            }
+        }
+    }
     val lockedUntilText = remember(sessionState) {
         (sessionState as? SessionState.LockedOut)?.unlockAtMillis?.let { millis ->
             runCatching {
@@ -166,6 +182,10 @@ fun LoginDialog(
                     leadingIcon = {
                         Icon(imageVector = Icons.Default.Person, contentDescription = null)
                     },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(
+                        onNext = { passwordFocusRequester.requestFocus() }
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(10.dp),
                     singleLine = true,
@@ -180,7 +200,10 @@ fun LoginDialog(
                         Icon(imageVector = Icons.Default.Lock, contentDescription = null)
                     },
                     trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            enabled = !isLoading && !isLocked
+                        ) {
                             Icon(
                                 imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 contentDescription = if (passwordVisible) "隱藏密碼" else "顯示密碼"
@@ -188,8 +211,16 @@ fun LoginDialog(
                         }
                     },
                     visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { triggerLogin() }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(passwordFocusRequester),
                     shape = RoundedCornerShape(10.dp),
                     singleLine = true,
                     enabled = !isLoading && !isLocked
@@ -223,12 +254,8 @@ fun LoginDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    authViewModel.login(studentId, password) { loggedInId ->
-                        onLoginSuccess(loggedInId)
-                    }
-                },
-                enabled = !isLoading && !isLocked && studentId.isNotBlank() && password.isNotBlank(),
+                onClick = triggerLogin,
+                enabled = canSubmit,
                 shape = RoundedCornerShape(8.dp)
             ) {
                 if (isLoading) {

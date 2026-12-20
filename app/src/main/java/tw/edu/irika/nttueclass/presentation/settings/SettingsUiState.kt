@@ -13,6 +13,7 @@ data class SettingsUiState(
     val autoReloginEnabled: Boolean = true,
 
     // Notifications
+    val hasNotificationPermission: Boolean = true,
     val classReminderEnabled: Boolean = true,
     val classReminderLeadMinutes: Int = 15,
     val consecutiveClassesFirstOnly: Boolean = true,

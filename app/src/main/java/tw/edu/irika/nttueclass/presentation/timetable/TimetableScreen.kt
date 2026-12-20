@@ -1,7 +1,5 @@
 package tw.edu.irika.nttueclass.presentation.timetable
 
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,6 +81,7 @@ import kotlinx.collections.immutable.toImmutableList
 import tw.edu.irika.nttueclass.domain.model.Period
 import tw.edu.irika.nttueclass.domain.model.StandardPeriods
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
+import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
 import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
 import tw.edu.irika.nttueclass.ui.motion.MotionTabContent
 import tw.edu.irika.nttueclass.ui.motion.TimetableSkeleton
@@ -104,11 +103,19 @@ fun TimetableScreen(
     onNavigateToCourseDetail: (courseId: String) -> Unit,
     isSyncing: Boolean = false,
     onSync: () -> Unit = {},
+    onShowMessage: ((String) -> Unit)? = null,
     viewModel: TimetableViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val showMessage: (String) -> Unit = { msg ->
+        if (onShowMessage != null) {
+            onShowMessage(msg)
+        } else {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     MotionStateContent(
         targetState = uiState,
@@ -192,15 +199,7 @@ fun TimetableScreen(
                                     onAddSlot = { viewModel.openAddDialog() },
                                     onSync = onSync,
                                     onOpenPortal = {
-                                        try {
-                                            val intent = Intent(
-                                                Intent.ACTION_VIEW,
-                                                Uri.parse("https://infosys.nttu.edu.tw/")
-                                            )
-                                            context.startActivity(intent)
-                                        } catch (_: Exception) {
-                                            Toast.makeText(context, "無法開啟瀏覽器", Toast.LENGTH_SHORT).show()
-                                        }
+                                        safeOpenUrl(context, "https://infosys.nttu.edu.tw/")?.let(showMessage)
                                     }
                                 )
                             } else {
@@ -215,12 +214,18 @@ fun TimetableScreen(
                                         WeekTableView(
                                             visibleDays = state.visibleDays,
                                             weekSlotsByDay = state.weekSlotsByDay,
+                                            currentDayOfWeek = state.currentDayOfWeek,
+                                            activePeriodNumber = state.activePeriodNumber,
+                                            nextPeriodNumber = state.nextPeriodNumber,
                                             isDark = isDark,
                                             onSlotClick = viewModel::selectSlotForDetail
                                         )
                                     } else {
                                         DayTimelineView(
                                             daySlotsByPeriod = state.daySlotsByPeriod,
+                                            isToday = state.selectedDay == state.currentDayOfWeek,
+                                            activePeriodNumber = state.activePeriodNumber,
+                                            nextPeriodNumber = state.nextPeriodNumber,
                                             isDark = isDark,
                                             onSlotClick = viewModel::selectSlotForDetail
                                         )
@@ -447,7 +452,7 @@ private fun TimetableControlsBar(
             IconButton(onClick = onToggleView) {
                 Icon(
                     imageVector = if (isWeekView) Icons.Default.CalendarViewWeek else Icons.Default.CalendarViewMonth,
-                    contentDescription = "切換視圖",
+                    contentDescription = if (isWeekView) "切換為單日課表" else "切換為全週課表",
                     tint = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -458,6 +463,9 @@ private fun TimetableControlsBar(
 @Composable
 private fun DayTimelineView(
     daySlotsByPeriod: ImmutableMap<Int, TimetableSlot>,
+    isToday: Boolean,
+    activePeriodNumber: Int?,
+    nextPeriodNumber: Int?,
     isDark: Boolean,
     onSlotClick: (TimetableSlot) -> Unit
 ) {
@@ -470,9 +478,13 @@ private fun DayTimelineView(
             key = { it.periodNumber },
             contentType = { "period_row" }
         ) { period ->
+            val isActive = isToday && activePeriodNumber == period.periodNumber
+            val isNext = isToday && !isActive && nextPeriodNumber == period.periodNumber
             PeriodRow(
                 period = period,
                 slot = daySlotsByPeriod[period.periodNumber],
+                isActive = isActive,
+                isNext = isNext,
                 isDark = isDark,
                 onSlotClick = onSlotClick
             )
@@ -487,9 +499,12 @@ private fun DayTimelineView(
 private fun PeriodRow(
     period: Period,
     slot: TimetableSlot?,
+    isActive: Boolean,
+    isNext: Boolean,
     isDark: Boolean,
     onSlotClick: (TimetableSlot) -> Unit
 ) {
+    val isHighlighted = isActive || isNext
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -502,14 +517,22 @@ private fun PeriodRow(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = when {
+                    isActive -> MaterialTheme.colorScheme.primary
+                    isNext -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                },
                 shape = RoundedCornerShape(6.dp)
             ) {
                 Text(
                     text = period.label,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = when {
+                        isActive -> MaterialTheme.colorScheme.onPrimary
+                        isNext -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -517,7 +540,8 @@ private fun PeriodRow(
             Text(
                 text = period.startTime,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Normal,
                 fontSize = 10.sp
             )
             Text(
@@ -535,6 +559,12 @@ private fun PeriodRow(
                 TimetableColors.getColorStyle(slot.courseName, isDark)
             }
             val interactionSource = remember { MutableInteractionSource() }
+            val borderColor = when {
+                isActive -> MaterialTheme.colorScheme.primary
+                isNext -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                else -> colorStyle.borderColor
+            }
+            val borderWidth = if (isActive) 2.dp else if (isNext) 1.5.dp else 1.dp
             Card(
                 onClick = { onSlotClick(slot) },
                 interactionSource = interactionSource,
@@ -542,8 +572,8 @@ private fun PeriodRow(
                     .fillMaxSize()
                     .pressScaleFeedback(interactionSource)
                     .border(
-                        width = 1.dp,
-                        color = colorStyle.borderColor,
+                        width = borderWidth,
+                        color = borderColor,
                         shape = RoundedCornerShape(10.dp)
                     ),
                 shape = RoundedCornerShape(10.dp),
@@ -558,8 +588,10 @@ private fun PeriodRow(
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .width(5.dp)
-                            .background(colorStyle.indicatorColor)
+                            .width(if (isActive) 6.dp else 5.dp)
+                            .background(
+                                if (isActive) MaterialTheme.colorScheme.primary else colorStyle.indicatorColor
+                            )
                     )
                     Column(
                         modifier = Modifier
@@ -567,14 +599,43 @@ private fun PeriodRow(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Text(
-                            text = slot.courseName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = colorStyle.textColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = slot.courseName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = colorStyle.textColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (isActive || isNext) {
+                                Surface(
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    },
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isActive) "上課中" else "下一節",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isActive) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (slot.classroom.isNotBlank()) {
@@ -583,7 +644,8 @@ private fun PeriodRow(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colorStyle.secondaryTextColor,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
                             if (slot.instructor.isNotBlank()) {
@@ -601,7 +663,8 @@ private fun PeriodRow(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colorStyle.secondaryTextColor,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                             }
                         }
@@ -613,20 +676,32 @@ private fun PeriodRow(
                 modifier = Modifier
                     .fillMaxSize()
                     .border(
-                        width = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                        width = if (isActive) 1.5.dp else 0.5.dp,
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        },
                         shape = RoundedCornerShape(10.dp)
                     )
                     .background(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.18f)
+                        } else {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+                        },
                         shape = RoundedCornerShape(10.dp)
                     ),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
-                    text = "無排課",
+                    text = if (isActive) "無排課 · 目前時段" else "無排課",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    },
                     modifier = Modifier.padding(start = 14.dp)
                 )
             }
@@ -638,11 +713,15 @@ private fun PeriodRow(
 private fun WeekTableView(
     visibleDays: ImmutableList<Int>,
     weekSlotsByDay: ImmutableMap<Int, ImmutableMap<Int, TimetableSlot>>,
+    currentDayOfWeek: Int,
+    activePeriodNumber: Int?,
+    nextPeriodNumber: Int?,
     isDark: Boolean,
     onSlotClick: (TimetableSlot) -> Unit
 ) {
     val isSevenDays = visibleDays.size > 5
     val cellFontSize = if (isSevenDays) 9.sp else 10.sp
+    val highlightedPeriodNumber = activePeriodNumber ?: nextPeriodNumber
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -664,15 +743,36 @@ private fun WeekTableView(
                 textAlign = TextAlign.Center
             )
             visibleDays.forEach { dayNum ->
+                val isToday = dayNum == currentDayOfWeek
                 val label = WEEKDAY_SHORT_LABELS.getOrElse(dayNum - 1) { "$dayNum" }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                Box(
                     modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center
-                )
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isToday) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
         }
 
@@ -686,6 +786,7 @@ private fun WeekTableView(
                 key = { it.periodNumber },
                 contentType = { "week_period_row" }
             ) { period ->
+                val isActiveRow = activePeriodNumber == period.periodNumber
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -700,26 +801,52 @@ private fun WeekTableView(
                         modifier = Modifier
                             .width(34.dp)
                             .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                            .background(
+                                if (isActiveRow) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = period.periodCode,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isActiveRow) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
 
                     visibleDays.forEach { dayNum ->
                         val slot = weekSlotsByDay[dayNum]?.get(period.periodNumber)
+                        val isToday = dayNum == currentDayOfWeek
+                        val isHighlightedCell = isToday && highlightedPeriodNumber == period.periodNumber
+                        val isActiveCell = isToday && activePeriodNumber == period.periodNumber
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .background(
+                                    when {
+                                        isActiveCell && slot == null ->
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                        isToday && slot == null ->
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.08f)
+                                        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0f)
+                                    }
+                                )
                                 .border(
-                                    0.25.dp,
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
+                                    width = if (isHighlightedCell) 1.5.dp else 0.25.dp,
+                                    color = if (isHighlightedCell) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
+                                    }
                                 )
                                 .padding(1.dp)
                         ) {
@@ -741,7 +868,7 @@ private fun WeekTableView(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = cellFontSize,
                                         lineHeight = (cellFontSize.value + 2f).sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = if (isHighlightedCell) FontWeight.Bold else FontWeight.SemiBold,
                                         color = colorStyle.textColor,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,

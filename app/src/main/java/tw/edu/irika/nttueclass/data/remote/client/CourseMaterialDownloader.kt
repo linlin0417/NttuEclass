@@ -2,6 +2,7 @@ package tw.edu.irika.nttueclass.data.remote.client
 
 import android.content.Context
 import android.os.Environment
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import tw.edu.irika.nttueclass.data.remote.auth.ResponseAuthClassifier
@@ -28,8 +29,29 @@ sealed interface MaterialDownloadResult {
 
 object CourseMaterialDownloader {
 
-    private const val PROGRESS_MIN_DELTA = 0.02f
-    private const val PROGRESS_MIN_INTERVAL_MS = 80L
+    internal const val PROGRESS_MIN_DELTA = 0.02f
+    internal const val PROGRESS_MIN_INTERVAL_MS = 80L
+
+    internal class ProgressThrottle(
+        private val minDelta: Float = PROGRESS_MIN_DELTA,
+        private val minIntervalMs: Long = PROGRESS_MIN_INTERVAL_MS,
+        private val clockMillis: () -> Long = System::currentTimeMillis,
+        private val onEmit: (Float) -> Unit
+    ) {
+        private var lastEmittedProgress = -1f
+        private var lastEmittedAtMs = 0L
+
+        fun emitIfNeeded(progress: Float) {
+            val clamped = progress.coerceIn(0f, 1f)
+            val now = clockMillis()
+            val delta = kotlin.math.abs(clamped - lastEmittedProgress)
+            if (clamped >= 1f || delta >= minDelta || (now - lastEmittedAtMs) >= minIntervalMs) {
+                lastEmittedProgress = clamped
+                lastEmittedAtMs = now
+                onEmit(clamped)
+            }
+        }
+    }
 
     private val REGEX_FILENAME_UTF8 = Regex("""filename\*=UTF-8''([^;]+)""", RegexOption.IGNORE_CASE)
     private val REGEX_FILENAME_NORMAL = Regex("""filename="?([^";]+)"?""", RegexOption.IGNORE_CASE)
@@ -108,19 +130,7 @@ object CourseMaterialDownloader {
 
                 val totalBytes = responseBody.contentLength()
                 var bytesReadTotal = 0L
-                var lastEmittedProgress = -1f
-                var lastEmittedAtMs = 0L
-
-                fun emitProgressIfNeeded(progress: Float) {
-                    val clamped = progress.coerceIn(0f, 1f)
-                    val now = System.currentTimeMillis()
-                    val delta = kotlin.math.abs(clamped - lastEmittedProgress)
-                    if (clamped >= 1f || delta >= PROGRESS_MIN_DELTA || (now - lastEmittedAtMs) >= PROGRESS_MIN_INTERVAL_MS) {
-                        lastEmittedProgress = clamped
-                        lastEmittedAtMs = now
-                        onProgress(clamped)
-                    }
-                }
+                val progressThrottle = ProgressThrottle(onEmit = onProgress)
 
                 try {
                     responseBody.byteStream().use { inputStream ->
@@ -131,9 +141,9 @@ object CourseMaterialDownloader {
                                 outputStream.write(buffer, 0, bytesRead)
                                 bytesReadTotal += bytesRead
                                 if (totalBytes > 0) {
-                                    emitProgressIfNeeded(bytesReadTotal.toFloat() / totalBytes)
+                                    progressThrottle.emitIfNeeded(bytesReadTotal.toFloat() / totalBytes)
                                 } else {
-                                    emitProgressIfNeeded(0.5f)
+                                    progressThrottle.emitIfNeeded(0.5f)
                                 }
                             }
                             outputStream.flush()
@@ -159,13 +169,15 @@ object CourseMaterialDownloader {
                     throw e
                 }
 
-                emitProgressIfNeeded(1.0f)
+                progressThrottle.emitIfNeeded(1.0f)
                 MaterialDownloadResult.Success(
                     file = targetFile,
                     mimeType = resolvedMime,
                     fileName = resolvedFileName
                 )
             }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: SessionExpiredException) {
             MaterialDownloadResult.Error(e.message ?: "登入已逾期，請重新登入", isAuthError = true)
         } catch (e: IOException) {

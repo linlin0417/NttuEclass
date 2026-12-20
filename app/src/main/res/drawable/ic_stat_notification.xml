@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:pivotX="12"
+        android:pivotY="12.5"
+        android:scaleX="0.92"
+        android:scaleY="0.92"
+        android:translateY="-0.5">
+        <!-- Monochrome academic cap silhouette for Android status bar / notification shade -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M12,3L1,9L12,15L21,10.09V17H23V9M5,13.18V17.18C5,19.94 8.13,22 12,22C15.87,22 19,19.94 19,17.18V13.18L12,17L5,13.18Z" />
+    </group>
+</vector>

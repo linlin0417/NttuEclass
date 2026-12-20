@@ -1,3 +1,17 @@
 <resources>
     <string name="app_name">臺東大學網路學園</string>
+
+    <!-- Notification channel groups -->
+    <string name="notif_group_academic">課程與學習提醒</string>
+    <string name="notif_group_account">帳號與系統提醒</string>
+
+    <!-- Notification channels -->
+    <string name="notif_channel_class_name">課前提醒通知</string>
+    <string name="notif_channel_class_desc">在上課前提醒即將到來的課程名稱、教室與授課教師</string>
+    <string name="notif_channel_task_name">作業與測驗截止預警</string>
+    <string name="notif_channel_task_desc">在作業或測驗即將截止前發布催繳倒數通知</string>
+    <string name="notif_channel_announcement_name">課程公告更新通知</string>
+    <string name="notif_channel_announcement_desc">背景同步發現新課程公告時發布提示</string>
+    <string name="notif_channel_auth_name">帳號登入狀態提醒</string>
+    <string name="notif_channel_auth_desc">當學校學園系統登入狀態失效需要重新驗證時發布提醒</string>
 </resources>

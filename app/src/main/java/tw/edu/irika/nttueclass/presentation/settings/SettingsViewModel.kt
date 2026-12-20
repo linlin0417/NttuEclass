@@ -1,8 +1,13 @@
 package tw.edu.irika.nttueclass.presentation.settings
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.collections.immutable.toImmutableSet
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,12 +38,14 @@ class SettingsViewModel(
     private val storage: SecureCredentialStorage,
     private val dispatchers: DispatcherProvider,
     private val checkExactAlarmPermission: () -> Boolean = { true },
+    private val checkNotificationPermission: () -> Boolean = { true },
     private val onClassReminderScheduleChanged: suspend () -> Unit = {},
     private val onSyncScheduleChanged: suspend () -> Unit = {}
 ) : ViewModel() {
 
     @Inject
     constructor(
+        @ApplicationContext context: Context,
         prefsRepository: AppPreferencesRepository,
         authSessionManager: IAuthSessionManager,
         storage: SecureCredentialStorage,
@@ -51,6 +58,12 @@ class SettingsViewModel(
         storage = storage,
         dispatchers = dispatchers,
         checkExactAlarmPermission = { classReminderScheduler.canScheduleExactAlarms() },
+        checkNotificationPermission = {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        },
         onClassReminderScheduleChanged = { classReminderScheduler.syncScheduleFromDb() },
         onSyncScheduleChanged = { syncWorkScheduler.syncScheduleFromPrefs() }
     )
@@ -58,17 +71,24 @@ class SettingsViewModel(
     private val _tokenInput = MutableStateFlow(storage.getSpecialToken().orEmpty())
     private val _savedToken = MutableStateFlow(storage.getSpecialToken().orEmpty())
     private val _exactAlarmGranted = MutableStateFlow(checkExactAlarmPermission())
+    private val _notificationPermissionGranted = MutableStateFlow(checkNotificationPermission())
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val permissionStateFlow = combine(
+        _exactAlarmGranted,
+        _notificationPermissionGranted
+    ) { exactGranted, notifGranted -> exactGranted to notifGranted }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         prefsRepository.preferencesFlow,
         authSessionManager.sessionState,
         _tokenInput,
         _savedToken,
-        _exactAlarmGranted
-    ) { prefs: AppPreferences, session: SessionState, tokenIn: String, savedTok: String, exactGranted: Boolean ->
+        permissionStateFlow
+    ) { prefs: AppPreferences, session: SessionState, tokenIn: String, savedTok: String, permissions: Pair<Boolean, Boolean> ->
+        val (exactGranted, notifGranted) = permissions
         val notif = prefs.notifications
         val studentId = when (session) {
             is SessionState.Authenticated -> session.studentId
@@ -81,6 +101,7 @@ class SettingsViewModel(
             sessionState = session,
             studentId = studentId,
             autoReloginEnabled = prefs.autoReloginEnabled,
+            hasNotificationPermission = notifGranted,
             classReminderEnabled = notif.classReminderEnabled,
             classReminderLeadMinutes = notif.classReminderLeadMinutes,
             consecutiveClassesFirstOnly = notif.consecutiveClassesFirstOnly,
@@ -114,12 +135,22 @@ class SettingsViewModel(
                 tokenStatusText = NttuCryptoManager.maskToken(
                     NttuCryptoManager.normalizeToken(_savedToken.value)
                 ),
+                hasNotificationPermission = _notificationPermissionGranted.value,
                 canScheduleExactAlarms = _exactAlarmGranted.value
             )
         )
 
     fun refreshExactAlarmPermission() {
         _exactAlarmGranted.value = checkExactAlarmPermission()
+    }
+
+    fun refreshNotificationPermission() {
+        _notificationPermissionGranted.value = checkNotificationPermission()
+    }
+
+    fun refreshPermissions() {
+        _exactAlarmGranted.value = checkExactAlarmPermission()
+        _notificationPermissionGranted.value = checkNotificationPermission()
     }
 
     fun setAutoReloginEnabled(enabled: Boolean) {

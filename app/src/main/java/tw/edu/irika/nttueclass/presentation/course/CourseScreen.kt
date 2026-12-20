@@ -1,8 +1,5 @@
 package tw.edu.irika.nttueclass.presentation.course
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +45,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import tw.edu.irika.nttueclass.data.remote.client.NttuHttpClient
 import tw.edu.irika.nttueclass.presentation.common.ItemDetailSheet
+import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
 import tw.edu.irika.nttueclass.ui.motion.CourseListSkeleton
 import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
 import tw.edu.irika.nttueclass.ui.motion.MotionTabContent
@@ -62,11 +60,20 @@ fun CourseScreen(
     onNavigateToCourseDetail: (courseId: String, initialTab: Int) -> Unit,
     isSyncing: Boolean = false,
     onSync: () -> Unit = {},
+    onShowMessage: ((String) -> Unit)? = null,
     viewModel: CourseViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+
+    val showMessage: (String) -> Unit = { msg ->
+        if (onShowMessage != null) {
+            onShowMessage(msg)
+        } else {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LaunchedEffect(initialTab) {
         viewModel.onTabSelect(initialTab)
@@ -76,7 +83,7 @@ fun CourseScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is CourseEvent.ShowMessage -> {
-                    Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
+                    showMessage(event.message)
                 }
             }
         }
@@ -293,7 +300,9 @@ fun CourseScreen(
                         isLoading = state.isLoadingAnnouncementDetail,
                         externalUrl = announcement.url.ifBlank { "${NttuHttpClient.BASE_URL}/bulletin" },
                         onDismiss = { viewModel.selectAnnouncementForDetail(null) },
-                        onOpenUrl = { url -> openExternalUrl(context, url) },
+                        onOpenUrl = { url ->
+                            safeOpenUrl(context, url, baseUrl = NttuHttpClient.BASE_URL)?.let(showMessage)
+                        },
                         onNavigateToCourse = if (canNavigateToCourse) {
                             {
                                 viewModel.selectAnnouncementForDetail(null)
@@ -307,16 +316,5 @@ fun CourseScreen(
                 }
             }
         }
-    }
-}
-
-private fun openExternalUrl(context: Context, url: String) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "無法開啟瀏覽器", Toast.LENGTH_SHORT).show()
     }
 }

@@ -3,6 +3,7 @@ package tw.edu.irika.nttueclass.notification
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
+import android.app.NotificationChannelGroup
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -28,41 +29,55 @@ open class NotificationHelper @Inject constructor(
     fun createNotificationChannels() {
         val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
 
+        val academicGroup = NotificationChannelGroup(
+            GROUP_ACADEMIC,
+            context.getString(R.string.notif_group_academic)
+        )
+        val accountGroup = NotificationChannelGroup(
+            GROUP_ACCOUNT,
+            context.getString(R.string.notif_group_account)
+        )
+        notificationManager.createNotificationChannelGroups(listOf(academicGroup, accountGroup))
+
         val classChannel = NotificationChannel(
             CHANNEL_CLASS_REMINDER,
-            "課前提醒通知",
+            context.getString(R.string.notif_channel_class_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "在上課前提醒即將到來的課程名稱、教室與授課教師"
+            description = context.getString(R.string.notif_channel_class_desc)
+            group = GROUP_ACADEMIC
             enableVibration(true)
             enableLights(true)
         }
 
         val taskChannel = NotificationChannel(
             CHANNEL_TASK_ALERT,
-            "作業與測驗截止預警",
+            context.getString(R.string.notif_channel_task_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "在作業或測驗即將截止前發布催繳倒數通知"
+            description = context.getString(R.string.notif_channel_task_desc)
+            group = GROUP_ACADEMIC
             enableVibration(true)
             enableLights(true)
         }
 
         val announcementChannel = NotificationChannel(
             CHANNEL_ANNOUNCEMENT,
-            "課程公告更新通知",
+            context.getString(R.string.notif_channel_announcement_name),
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "背景同步發現新課程公告時發布提示"
+            description = context.getString(R.string.notif_channel_announcement_desc)
+            group = GROUP_ACADEMIC
             enableVibration(false)
         }
 
         val authChannel = NotificationChannel(
             CHANNEL_AUTH_ALERT,
-            "帳號登入狀態提醒",
+            context.getString(R.string.notif_channel_auth_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "當學校學園系統登入狀態失效需要重新驗證時發布提醒"
+            description = context.getString(R.string.notif_channel_auth_desc)
+            group = GROUP_ACCOUNT
             enableVibration(true)
             enableLights(true)
         }
@@ -90,7 +105,9 @@ open class NotificationHelper @Inject constructor(
             val leadText = "${leadMinutes} 分鐘後開始"
 
             val notification = NotificationCompat.Builder(context, CHANNEL_CLASS_REMINDER)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_notification)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentTitle("下一堂課提醒：${slot.courseName}")
                 .setContentText("$leadText｜$startTime 於 $classroomText ($instructorText)")
                 .setStyle(
@@ -129,7 +146,9 @@ open class NotificationHelper @Inject constructor(
             }
 
             val notification = NotificationCompat.Builder(context, CHANNEL_TASK_ALERT)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_notification)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentTitle("$prefix${task.courseName}")
                 .setContentText("${task.title}（$remainingText）")
                 .setStyle(
@@ -165,7 +184,9 @@ open class NotificationHelper @Inject constructor(
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ANNOUNCEMENT)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_notification)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setContentTitle("新公告：${announcement.courseName}")
                 .setContentText(announcement.title)
                 .setStyle(
@@ -199,11 +220,14 @@ open class NotificationHelper @Inject constructor(
             }
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ANNOUNCEMENT)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_notification)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setContentTitle("課程新公告 ($count)")
                 .setContentText(contentText)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
                 .setNumber(count)
+                .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
@@ -223,7 +247,9 @@ open class NotificationHelper @Inject constructor(
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_AUTH_ALERT)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_notification)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setContentTitle("學園登入已失效")
                 .setContentText("學園登入已失效，請開啟 App 重新登入")
                 .setStyle(
@@ -289,6 +315,9 @@ open class NotificationHelper @Inject constructor(
     }
 
     companion object {
+        const val GROUP_ACADEMIC = "group_academic"
+        const val GROUP_ACCOUNT = "group_account"
+
         const val CHANNEL_CLASS_REMINDER = "channel_class_reminder"
         const val CHANNEL_TASK_ALERT = "channel_task_alert"
         const val CHANNEL_ANNOUNCEMENT = "channel_announcement"

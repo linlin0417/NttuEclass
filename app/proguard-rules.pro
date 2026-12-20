@@ -1,36 +1,75 @@
 # Add project specific ProGuard rules here.
 # By default, the flags in this file are appended to flags specified
-# in C:\Users\...\AppData\Local\Android\Sdk/tools/proguard/proguard-android-optimize.txt
+# in proguard-android-optimize.txt
 
-# Keep Kotlin metadata and annotations
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+# Keep Kotlin metadata and annotations required for Hilt, Room, and reflection
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
 
-# Keep Room entities and DAOs
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class *
+# Preserve line numbers in release stack traces while obscuring local filenames
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Room v7 (entities incl. NotifiedEventEntity, DAOs, and generated database impl)
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep @androidx.room.Entity class * { *; }
 -dontwarn androidx.room.paging.**
 -keep class tw.edu.irika.nttueclass.data.local.db.entity.** { *; }
 -keep interface tw.edu.irika.nttueclass.data.local.db.dao.** { *; }
 
-# Keep WorkManager Workers
+# WorkManager & Hilt Work (@HiltWorker / AssistedInject)
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 -keep class * extends androidx.work.Worker { *; }
 -keep class * extends androidx.work.CoroutineWorker { *; }
+-keep class androidx.work.WorkerParameters { *; }
+-keep class androidx.hilt.work.** { *; }
+-keep @androidx.hilt.work.HiltWorker class * { *; }
+-dontwarn androidx.hilt.work.**
 
-# Keep Jsoup
+# DataStore Preferences / Protobuf
+-keepclassmembers class * extends androidx.datastore.preferences.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+-dontwarn androidx.datastore.preferences.protobuf.**
+
+# kotlinx-collections-immutable
+-keep class kotlinx.collections.immutable.** { *; }
+-dontwarn kotlinx.collections.immutable.**
+
+# Jsoup
 -keep public class org.jsoup.** { public *; }
 
-# Keep OkHttp
+# OkHttp & Okio
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
 
-# Keep ZXing
+# ZXing
 -keep class com.google.zxing.** { *; }
 -dontwarn com.google.zxing.**
 
-# Keep Google Play Billing & Integrity
--keep class com.android.billingclient.api.** { *; }
--keep class com.google.android.play.core.** { *; }
+# Tesseract4Android / Leptonica native JNI callbacks & pointer fields
+# (tesseract4android AAR ships no consumer proguard.txt)
+-keep class cz.adaptech.tesseract4android.** { *; }
+-keep class com.googlecode.tesseract.android.** { *; }
+-keep class com.googlecode.leptonica.android.** { *; }
+-dontwarn cz.adaptech.tesseract4android.**
+-dontwarn com.googlecode.tesseract.android.**
+-dontwarn com.googlecode.leptonica.android.**
 
-# Keep Pass Data Models & Crypto
+# Google Play Billing 8.0 & Play Integrity
+-keep class com.android.billingclient.api.** { *; }
+-keep class com.android.vending.billing.** { *; }
+-keep class com.google.android.play.core.** { *; }
+-dontwarn com.google.android.play.core.**
+
+# Pass Crypto & Data Models
 -keep class tw.edu.irika.nttueclass.pass.crypto.** { *; }
+
+# Notifications & Manifest BroadcastReceivers
+-keep class tw.edu.irika.nttueclass.notification.NotificationHelper { *; }
+-keep class tw.edu.irika.nttueclass.notification.BootCompletedReceiver { *; }
+-keep class tw.edu.irika.nttueclass.notification.ClassReminderReceiver { *; }

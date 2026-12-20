@@ -37,6 +37,7 @@ class SettingsViewModelTest {
     private val classReminderRescheduleCalls = MutableStateFlow(0)
     private val syncRescheduleCalls = MutableStateFlow(0)
     private var exactAlarmGranted = true
+    private var notificationPermissionGranted = true
 
     private fun createViewModel(): SettingsViewModel {
         val dispatchers = TestDispatcherProvider(
@@ -50,6 +51,7 @@ class SettingsViewModelTest {
             storage = fakeStorage,
             dispatchers = dispatchers,
             checkExactAlarmPermission = { exactAlarmGranted },
+            checkNotificationPermission = { notificationPermissionGranted },
             onClassReminderScheduleChanged = { classReminderRescheduleCalls.value++ },
             onSyncScheduleChanged = { syncRescheduleCalls.value++ }
         )
@@ -136,13 +138,17 @@ class SettingsViewModelTest {
         assertTrue(state.syncWifiOnly)
 
         exactAlarmGranted = false
-        viewModel.refreshExactAlarmPermission()
+        notificationPermissionGranted = false
+        viewModel.refreshPermissions()
         val permState = withContext(Dispatchers.Default) {
             withTimeout(5_000L) {
-                viewModel.uiState.first { !it.canScheduleExactAlarms }
+                viewModel.uiState.first {
+                    !it.canScheduleExactAlarms && !it.hasNotificationPermission
+                }
             }
         }
         assertFalse(permState.canScheduleExactAlarms)
+        assertFalse(permState.hasNotificationPermission)
 
         job.cancel()
     }

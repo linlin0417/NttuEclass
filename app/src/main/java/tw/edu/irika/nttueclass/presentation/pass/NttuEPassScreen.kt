@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -109,7 +110,9 @@ fun NttuEPassScreen(
     when (val state = uiState) {
         is PassUiState.Loading -> {
             Box(
-                modifier = modifier.fillMaxSize(),
+                modifier = modifier
+                    .fillMaxSize()
+                    .systemBarsPadding(),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator()
@@ -120,6 +123,7 @@ fun NttuEPassScreen(
             Box(
                 modifier = modifier
                     .fillMaxSize()
+                    .systemBarsPadding()
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -335,7 +339,7 @@ fun NttuEPassScreen(
                                             if (barcodeImage != null) {
                                                 Image(
                                                     bitmap = barcodeImage,
-                                                    contentDescription = "NttuPass 1D Barcode",
+                                                    contentDescription = "NttuPass 校園一維借書條碼",
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .height(130.dp)
@@ -423,7 +427,7 @@ fun NttuEPassScreen(
                                             if (qrImage != null) {
                                                 Image(
                                                     bitmap = qrImage,
-                                                    contentDescription = "NttuDataPass QR Code",
+                                                    contentDescription = "NttuDataPass 動態加密二維條碼",
                                                     modifier = Modifier.fillMaxSize()
                                                 )
                                             } else {

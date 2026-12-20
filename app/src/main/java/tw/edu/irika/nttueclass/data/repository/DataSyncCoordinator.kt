@@ -139,82 +139,82 @@ class DataSyncCoordinator private constructor(
             try {
                 if (timetableRepository.syncTimetable()) {
                     timetableSuccess = true
-                    succeeded.add("timetable")
+                    succeeded.add(LABEL_TIMETABLE)
                 } else {
-                    failed["timetable"] = "未取得課表資料"
+                    failed[LABEL_TIMETABLE] = "未取得${LABEL_TIMETABLE}資料"
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: SessionExpiredException) {
                 authError = e
-                failed["timetable"] = e.message ?: "登入已逾期"
+                failed[LABEL_TIMETABLE] = e.message ?: "登入已逾期"
             } catch (e: Exception) {
-                failed["timetable"] = e.message ?: "課表同步失敗"
+                failed[LABEL_TIMETABLE] = e.message ?: "${LABEL_TIMETABLE}同步失敗"
             }
 
             // 2. 課程（若前述尚未觸發 authError，或讓後續視情況略過）
             if (authError == null) {
                 try {
                     if (courseRepository.syncCourses()) {
-                        succeeded.add("courses")
+                        succeeded.add(LABEL_COURSES)
                     } else {
-                        failed["courses"] = "未取得課程資料"
+                        failed[LABEL_COURSES] = "未取得${LABEL_COURSES}資料"
                     }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: SessionExpiredException) {
                     authError = e
-                    failed["courses"] = e.message ?: "登入已逾期"
+                    failed[LABEL_COURSES] = e.message ?: "登入已逾期"
                 } catch (e: Exception) {
-                    failed["courses"] = e.message ?: "課程同步失敗"
+                    failed[LABEL_COURSES] = e.message ?: "${LABEL_COURSES}同步失敗"
                 }
             } else {
-                failed["courses"] = authError.message ?: "登入已逾期"
+                failed[LABEL_COURSES] = authError.message ?: "登入已逾期"
             }
 
             // 3. 課表與課程雙向互補
-            runCatching { courseRepository.crossEnrichCoursesAndTimetable() }
+            runNonCritical { courseRepository.crossEnrichCoursesAndTimetable() }
 
             // 4. 並行同步公告與作業
             if (authError == null) {
                 val (annOutcome, taskOutcome) = coroutineScope {
                     val annJob = async {
-                        runModule("announcements") { announcementRepository.syncAnnouncements() }
+                        runModule(LABEL_ANNOUNCEMENTS) { announcementRepository.syncAnnouncements() }
                     }
                     val taskJob = async {
-                        runModule("tasks") { taskRepository.syncTasks() }
+                        runModule(LABEL_TASKS) { taskRepository.syncTasks() }
                     }
                     Pair(annJob.await(), taskJob.await())
                 }
 
                 when (annOutcome) {
-                    ModuleOutcome.Success -> succeeded.add("announcements")
+                    ModuleOutcome.Success -> succeeded.add(LABEL_ANNOUNCEMENTS)
                     is ModuleOutcome.AuthFailure -> {
                         authError = annOutcome.error
-                        failed["announcements"] = annOutcome.error.message ?: "登入已逾期"
+                        failed[LABEL_ANNOUNCEMENTS] = annOutcome.error.message ?: "登入已逾期"
                     }
-                    is ModuleOutcome.Failure -> failed["announcements"] = annOutcome.reason
+                    is ModuleOutcome.Failure -> failed[LABEL_ANNOUNCEMENTS] = annOutcome.reason
                 }
 
                 when (taskOutcome) {
-                    ModuleOutcome.Success -> succeeded.add("tasks")
+                    ModuleOutcome.Success -> succeeded.add(LABEL_TASKS)
                     is ModuleOutcome.AuthFailure -> {
                         if (authError == null) authError = taskOutcome.error
-                        failed["tasks"] = taskOutcome.error.message ?: "登入已逾期"
+                        failed[LABEL_TASKS] = taskOutcome.error.message ?: "登入已逾期"
                     }
-                    is ModuleOutcome.Failure -> failed["tasks"] = taskOutcome.reason
+                    is ModuleOutcome.Failure -> failed[LABEL_TASKS] = taskOutcome.reason
                 }
             } else {
                 val msg = authError.message ?: "登入已逾期"
-                failed["announcements"] = msg
-                failed["tasks"] = msg
+                failed[LABEL_ANNOUNCEMENTS] = msg
+                failed[LABEL_TASKS] = msg
             }
 
-            runCatching { courseRepository.updateCourseCounters() }
+            runNonCritical { courseRepository.updateCourseCounters() }
 
             // 5. 若課表同步成功，透過注入的 ClassReminderScheduler 重新排程課前提醒
             if (timetableSuccess) {
-                runCatching {
+                runNonCritical {
                     val slots = timetableDao.getAllSlotsList().map { it.toDomain() }
                     if (onRescheduleReminders != null) {
                         onRescheduleReminders.invoke(slots)
@@ -243,7 +243,7 @@ class DataSyncCoordinator private constructor(
 
             val now = System.currentTimeMillis()
             storage.saveLastSyncTimestamp(now)
-            runCatching { appPreferencesRepository?.setLastSyncTimestamp(now) }
+            runNonCritical { appPreferencesRepository?.setLastSyncTimestamp(now) }
 
             Result.success(summary)
         } catch (ce: CancellationException) {
@@ -273,6 +273,15 @@ class DataSyncCoordinator private constructor(
         }
     }
 
+    private inline fun runNonCritical(block: () -> Unit) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+        }
+    }
+
     override suspend fun clearAllData() = withContext(dispatchers.io) {
         cancelActiveSync()
         timetableDao.deleteAll()
@@ -284,7 +293,7 @@ class DataSyncCoordinator private constructor(
             val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
             File(baseDir, "materials").deleteRecursively()
         }
-        runCatching {
+        runNonCritical {
             if (onCancelReminders != null) {
                 onCancelReminders.invoke()
             } else {
@@ -292,5 +301,12 @@ class DataSyncCoordinator private constructor(
             }
         }
         Unit
+    }
+
+    companion object {
+        const val LABEL_TIMETABLE = "課表"
+        const val LABEL_COURSES = "課程"
+        const val LABEL_ANNOUNCEMENTS = "公告"
+        const val LABEL_TASKS = "作業"
     }
 }

@@ -1,12 +1,14 @@
 package tw.edu.irika.nttueclass.presentation.common
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -19,12 +21,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -81,6 +85,22 @@ fun MainScaffold(
     var showLoginDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val uiPrefs = remember(context) {
+        context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
+    }
+    val navController = rememberNavController()
+
+    val showSnackbar: (String) -> Unit = remember(snackbarHostState, coroutineScope) {
+        { message ->
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    duration = SnackbarDuration.Short
+                )
+            }
+        }
+    }
 
     val displayVersionCode = remember {
         try {
@@ -96,14 +116,32 @@ fun MainScaffold(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { granted ->
+        if (!granted) {
+            coroutineScope.launch {
+                val action = snackbarHostState.showSnackbar(
+                    message = "未開啟通知權限，您隨時可於設定中啟用提醒",
+                    actionLabel = "前往設定",
+                    duration = SnackbarDuration.Long
+                )
+                if (action == SnackbarResult.ActionPerformed) {
+                    navController.navigate(Screen.Settings.route) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
+    }
 
-    fun checkAndRequestNotificationPermission() {
+    fun requestNotificationPermissionOnce() {
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPermission) {
+        if (hasPermission) return
+        val alreadyPrompted = uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+        if (!alreadyPrompted) {
+            uiPrefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -149,7 +187,6 @@ fun MainScaffold(
         }
     }
 
-    val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
@@ -284,6 +321,7 @@ fun MainScaffold(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
                 ) {
                     composable(
                         route = Screen.Dashboard.route,
@@ -318,7 +356,8 @@ fun MainScaffold(
                                 }
                             },
                             isSyncing = isSyncing,
-                            onSync = triggerSync
+                            onSync = triggerSync,
+                            onShowMessage = showSnackbar
                         )
                     }
                     composable(
@@ -341,7 +380,8 @@ fun MainScaffold(
                                 }
                             },
                             isSyncing = isSyncing,
-                            onSync = triggerSync
+                            onSync = triggerSync,
+                            onShowMessage = showSnackbar
                         )
                     }
                     composable(
@@ -378,7 +418,8 @@ fun MainScaffold(
                                 }
                             },
                             isSyncing = isSyncing,
-                            onSync = triggerSync
+                            onSync = triggerSync,
+                            onShowMessage = showSnackbar
                         )
                     }
                     composable(
@@ -437,7 +478,7 @@ fun MainScaffold(
                 authViewModel = authViewModel,
                 onLoginSuccess = { _ ->
                     showLoginDialog = false
-                    checkAndRequestNotificationPermission()
+                    requestNotificationPermissionOnce()
                 },
                 onDismissLogin = { showLoginDialog = false },
                 onLogoutConfirm = {
@@ -449,6 +490,9 @@ fun MainScaffold(
         }
     }
 }
+
+private const val PREFS_UI_FLAGS = "nttu_ui_prefs"
+private const val KEY_NOTIF_PERMISSION_PROMPTED = "notif_permission_prompted"
 
 private val ScaffoldDefaultsInsets: WindowInsets
     @Composable get() = androidx.compose.material3.ScaffoldDefaults.contentWindowInsets

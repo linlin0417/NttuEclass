@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.model.Course
+import tw.edu.irika.nttueclass.domain.model.StandardPeriods
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
 import tw.edu.irika.nttueclass.domain.repository.ITimetableRepository
@@ -23,6 +24,7 @@ import tw.edu.irika.nttueclass.domain.util.ClassroomHelper
 import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
 import java.io.IOException
 import java.time.LocalDate
+import java.time.LocalTime
 import javax.inject.Inject
 
 @HiltViewModel
@@ -34,6 +36,7 @@ class TimetableViewModel @Inject constructor(
 ) : ViewModel() {
 
     internal var todayProvider: () -> LocalDate = { LocalDate.now() }
+    internal var nowTimeProvider: () -> LocalTime = { LocalTime.now() }
 
     val currentDayOfWeek: Int
         get() = todayProvider().dayOfWeek.value // 1=Mon .. 7=Sun (do NOT coerce Sat/Sun!)
@@ -119,6 +122,12 @@ class TimetableViewModel @Inject constructor(
             .mapValues { (_, list) -> list.associateBy { it.periodNumber }.toImmutableMap() }
             .toImmutableMap()
 
+        val todaySlotsByPeriod = weekSlotsByDay[today].orEmpty()
+        val (activePeriodNumber, nextPeriodNumber) = computePeriodHighlight(
+            now = nowTimeProvider(),
+            todaySlotPeriods = todaySlotsByPeriod.keys
+        )
+
         val resolvedDetailSlot = controls.selectedSlotForDetail?.let { slot ->
             val instructor = resolveInstructor(slot, courses, coursesById)
             if (instructor != slot.instructor) slot.copy(instructor = instructor) else slot
@@ -152,6 +161,8 @@ class TimetableViewModel @Inject constructor(
             selectedDay = effectiveSelectedDay,
             isWeekView = controls.isWeekView,
             currentDayOfWeek = today,
+            activePeriodNumber = activePeriodNumber,
+            nextPeriodNumber = nextPeriodNumber,
             selectedSlotForDetail = resolvedDetailSlot,
             selectedSlotBuildingName = detailBuildingName,
             slotDialogState = resolvedDialogState,
@@ -287,7 +298,39 @@ class TimetableViewModel @Inject constructor(
         }
     }
 
+    private fun computePeriodHighlight(
+        now: LocalTime,
+        todaySlotPeriods: Set<Int>
+    ): Pair<Int?, Int?> {
+        var activePeriod: Int? = null
+        var nextClassPeriod: Int? = null
+        for (period in parsedPeriods) {
+            if (activePeriod == null && !now.isBefore(period.start) && now.isBefore(period.end)) {
+                activePeriod = period.periodNumber
+            } else if (nextClassPeriod == null && period.start.isAfter(now) && period.periodNumber in todaySlotPeriods) {
+                nextClassPeriod = period.periodNumber
+            }
+        }
+        return activePeriod to nextClassPeriod
+    }
+
+    private data class ParsedPeriod(
+        val periodNumber: Int,
+        val start: LocalTime,
+        val end: LocalTime
+    )
+
     private data class Tuple5<A, B, C, D, E>(
         val a: A, val b: B, val c: C, val d: D, val e: E
     )
+
+    private companion object {
+        val parsedPeriods: List<ParsedPeriod> = StandardPeriods.allPeriods.map { period ->
+            ParsedPeriod(
+                periodNumber = period.periodNumber,
+                start = LocalTime.parse(period.startTime),
+                end = LocalTime.parse(period.endTime)
+            )
+        }
+    }
 }

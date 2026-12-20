@@ -1,9 +1,11 @@
 package tw.edu.irika.nttueclass.data.repository
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import tw.edu.irika.nttueclass.data.local.db.dao.AnnouncementDao
 import tw.edu.irika.nttueclass.data.local.db.dao.CourseDao
@@ -145,5 +147,83 @@ class DataSyncCoordinatorTest {
         assertEquals(1, taskDeleteCalls)
         assertEquals(1, materialDeleteCalls)
         assertEquals(1, reminderCancelCalls)
+    }
+
+    @Test
+    fun testSyncSummaryUsesTraditionalChineseLabels() = runTest {
+        fakeTimetableRepo.syncResult = true
+        fakeCourseRepo.syncResult = false
+        fakeAnnouncementRepo.syncResult = true
+        fakeTaskRepo.syncResult = false
+
+        val coordinator = createCoordinator()
+        val summary = coordinator.syncAllData().getOrThrow()
+
+        assertEquals(listOf("課表", "公告"), summary.succeeded)
+        assertEquals(setOf("課程", "作業"), summary.failed.keys)
+        assertEquals("未取得課程資料", summary.failed["課程"])
+        assertEquals("未取得作業資料", summary.failed["作業"])
+    }
+
+    @Test
+    fun testSyncAllDataRethrowsCancellationExceptionFromTimetable() = runTest {
+        val cancellingTimetableRepo = object : tw.edu.irika.nttueclass.domain.repository.ITimetableRepository {
+            override fun getTimetableStream() = fakeTimetableRepo.getTimetableStream()
+            override suspend fun syncTimetable(): Boolean = throw CancellationException("cancelled")
+            override suspend fun addTimetableSlot(slot: tw.edu.irika.nttueclass.domain.model.TimetableSlot) {}
+            override suspend fun deleteTimetableSlot(dayOfWeek: Int, periodNumber: Int) {}
+        }
+
+        val coordinator = DataSyncCoordinator(
+            context = createFakeContext(),
+            timetableRepository = cancellingTimetableRepo,
+            courseRepository = fakeCourseRepo,
+            announcementRepository = fakeAnnouncementRepo,
+            taskRepository = fakeTaskRepo,
+            timetableDao = createFakeTimetableDao(),
+            courseDao = createFakeCourseDao(),
+            announcementDao = createFakeAnnouncementDao(),
+            taskDao = createFakeTaskDao(),
+            courseMaterialDao = createFakeMaterialDao(),
+            storage = fakeStorage,
+            dispatchers = TestDispatcherProvider(),
+            onRescheduleReminders = { reminderRescheduleCalls++ },
+            onCancelReminders = { reminderCancelCalls++ }
+        )
+
+        try {
+            coordinator.syncAllData()
+            fail("Expected CancellationException to be rethrown")
+        } catch (_: CancellationException) {
+            // Expected
+        }
+    }
+
+    @Test
+    fun testSyncAllDataRethrowsCancellationExceptionFromRescheduleCallback() = runTest {
+        fakeTimetableRepo.syncResult = true
+        val coordinator = DataSyncCoordinator(
+            context = createFakeContext(),
+            timetableRepository = fakeTimetableRepo,
+            courseRepository = fakeCourseRepo,
+            announcementRepository = fakeAnnouncementRepo,
+            taskRepository = fakeTaskRepo,
+            timetableDao = createFakeTimetableDao(),
+            courseDao = createFakeCourseDao(),
+            announcementDao = createFakeAnnouncementDao(),
+            taskDao = createFakeTaskDao(),
+            courseMaterialDao = createFakeMaterialDao(),
+            storage = fakeStorage,
+            dispatchers = TestDispatcherProvider(),
+            onRescheduleReminders = { throw CancellationException("reschedule cancelled") },
+            onCancelReminders = { reminderCancelCalls++ }
+        )
+
+        try {
+            coordinator.syncAllData()
+            fail("Expected CancellationException from reschedule callback to be rethrown")
+        } catch (_: CancellationException) {
+            // Expected
+        }
     }
 }

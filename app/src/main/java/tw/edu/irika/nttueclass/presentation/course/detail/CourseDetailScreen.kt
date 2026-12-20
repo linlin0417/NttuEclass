@@ -1,12 +1,10 @@
 package tw.edu.irika.nttueclass.presentation.course.detail
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +56,8 @@ import tw.edu.irika.nttueclass.domain.model.MaterialType
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.presentation.common.ItemDetailSheet
+import tw.edu.irika.nttueclass.presentation.common.safeOpenLocalFile
+import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
 import tw.edu.irika.nttueclass.presentation.course.CourseDetailEvent
 import tw.edu.irika.nttueclass.presentation.course.CourseDetailUiState
 import tw.edu.irika.nttueclass.presentation.course.CourseDetailViewModel
@@ -93,29 +93,33 @@ fun CourseDetailScreen(
                     snackbarHostState.showSnackbar(event.message)
                 }
                 is CourseDetailEvent.OpenLocalFile -> {
-                    try {
-                        val contentUri = FileProvider.getUriForFile(
+                    val contentUri = try {
+                        FileProvider.getUriForFile(
                             context,
                             "${context.packageName}.fileprovider",
                             event.file
                         )
-                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(contentUri, event.mimeType)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        val chooser = Intent.createChooser(intent, "開啟教材：「${event.title}」").apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(chooser)
                     } catch (_: Exception) {
-                        snackbarHostState.showSnackbar("未找到可開啟此格式 (${event.fileExtension}) 的應用程式")
+                        null
+                    }
+                    if (contentUri == null) {
+                        snackbarHostState.showSnackbar("找不到可開啟此檔案格式的應用程式")
+                    } else {
+                        val error = safeOpenLocalFile(
+                            context = context,
+                            uri = contentUri,
+                            mimeType = event.mimeType,
+                            chooserTitle = "開啟教材：「${event.title}」"
+                        )
+                        if (error != null) {
+                            snackbarHostState.showSnackbar(error)
+                        }
                     }
                 }
                 is CourseDetailEvent.OpenExternalUrl -> {
-                    val opened = openExternalUrl(context, event.url)
-                    if (!opened) {
-                        snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                    val error = safeOpenUrl(context, event.url, baseUrl = NttuHttpClient.BASE_URL)
+                    if (error != null) {
+                        snackbarHostState.showSnackbar(error)
                     } else if (!event.noticeMessage.isNullOrBlank()) {
                         snackbarHostState.showSnackbar(event.noticeMessage)
                     }
@@ -306,9 +310,10 @@ fun CourseDetailScreen(
                                             }
                                         } else {
                                             val url = "${NttuHttpClient.BASE_URL}/course/${course.id}"
-                                            if (!openExternalUrl(context, url)) {
+                                            val error = safeOpenUrl(context, url, baseUrl = NttuHttpClient.BASE_URL)
+                                            if (error != null) {
                                                 scope.launch {
-                                                    snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                                                    snackbarHostState.showSnackbar(error)
                                                 }
                                             }
                                         }
@@ -356,6 +361,7 @@ fun CourseDetailScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
                     ) {
                         CourseHeaderCard(
                             course = course,
@@ -498,9 +504,10 @@ fun CourseDetailScreen(
                         },
                         onDismiss = { viewModel.selectAnnouncementForDetail(null) },
                         onOpenUrl = { url ->
-                            if (!openExternalUrl(context, url)) {
+                            val error = safeOpenUrl(context, url, baseUrl = NttuHttpClient.BASE_URL)
+                            if (error != null) {
                                 scope.launch {
-                                    snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                                    snackbarHostState.showSnackbar(error)
                                 }
                             }
                         }
@@ -548,9 +555,10 @@ fun CourseDetailScreen(
                         externalUrl = externalUrl,
                         onDismiss = { viewModel.selectTaskForDetail(null) },
                         onOpenUrl = { url ->
-                            if (!openExternalUrl(context, url)) {
+                            val error = safeOpenUrl(context, url, baseUrl = NttuHttpClient.BASE_URL)
+                            if (error != null) {
                                 scope.launch {
-                                    snackbarHostState.showSnackbar("無法開啟瀏覽器")
+                                    snackbarHostState.showSnackbar(error)
                                 }
                             }
                         }
@@ -610,16 +618,4 @@ private fun CourseMaterialsTabHost(
         onSync = onSync,
         isManualCourse = isManualCourse
     )
-}
-
-private fun openExternalUrl(context: Context, url: String): Boolean {
-    return try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-        true
-    } catch (_: Exception) {
-        false
-    }
 }

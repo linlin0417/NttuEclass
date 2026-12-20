@@ -1,9 +1,14 @@
 package tw.edu.irika.nttueclass.presentation.settings
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,9 +18,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +40,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Schedule
@@ -70,6 +78,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,16 +88,20 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.BuildConfig
 import tw.edu.irika.nttueclass.data.local.preferences.ThemeMode
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.notification.NotificationHelper
 import tw.edu.irika.nttueclass.presentation.common.AboutDialog
+import tw.edu.irika.nttueclass.presentation.common.safeOpenSettingsIntent
+import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
 import tw.edu.irika.nttueclass.ui.motion.MotionExpandable
 import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
@@ -111,6 +124,8 @@ private val SYNC_INTERVAL_OPTIONS = listOf(
     12 to "12 小時"
 )
 private const val PRIVACY_POLICY_URL = "https://github.com/linin017/NttuEclass/blob/main/privacy.md"
+private const val PREFS_UI_FLAGS = "nttu_ui_prefs"
+private const val KEY_NOTIF_PERMISSION_PROMPTED = "notif_permission_prompted"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -123,14 +138,57 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val uiPrefs = remember(context) {
+        context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
+    }
+    var permanentlyDeniedNotif by remember {
+        mutableStateOf(
+            uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false) &&
+                activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+        )
+    }
 
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+
+    fun showErrorSnackbar(message: String) {
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar(
+                message = message,
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshNotificationPermission()
+        if (!granted) {
+            val shouldShowRationale = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+            permanentlyDeniedNotif = !shouldShowRationale
+            if (!shouldShowRationale) {
+                showErrorSnackbar("通知權限已被系統封鎖，請點擊「前往系統設定」手動開啟")
+            }
+        } else {
+            permanentlyDeniedNotif = false
+        }
+    }
 
     val (displayVersionName, displayVersionCode) = remember {
         try {
@@ -144,11 +202,18 @@ fun SettingsScreen(
         }
     }
 
-    // Refresh exact alarm permission status when returning from system settings
+    // Refresh notification & exact alarm permission status when returning from system settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshExactAlarmPermission()
+                viewModel.refreshPermissions()
+                val prompted = uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+                val shouldShowRationale = activity != null &&
+                    ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    )
+                permanentlyDeniedNotif = prompted && !shouldShowRationale
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -164,30 +229,45 @@ fun SettingsScreen(
         }
     }
 
-    fun openNotificationChannelSettings(channelId: String) {
-        runCatching {
-            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
-            }
-            context.startActivity(intent)
+    fun openAppNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         }
+        safeOpenSettingsIntent(context, intent, "無法開啟應用程式通知設定")?.let(::showErrorSnackbar)
+    }
+
+    fun requestOrOpenNotificationSettings() {
+        val prompted = uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+        val shouldShowRationale = activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        if (permanentlyDeniedNotif || (prompted && !shouldShowRationale)) {
+            openAppNotificationSettings()
+        } else {
+            uiPrefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    fun openNotificationChannelSettings(channelId: String) {
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+        }
+        safeOpenSettingsIntent(context, intent, "無法開啟通知頻道設定")?.let(::showErrorSnackbar)
     }
 
     fun openExactAlarmSettings() {
-        runCatching {
-            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                data = Uri.parse("package:${context.packageName}")
-            }
-            context.startActivity(intent)
+        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:${context.packageName}")
         }
+        safeOpenSettingsIntent(context, intent, "無法開啟準時鬧鐘權限設定")?.let(::showErrorSnackbar)
     }
 
     fun openUrl(url: String) {
-        runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            context.startActivity(intent)
-        }
+        safeOpenUrl(context, url)?.let(::showErrorSnackbar)
     }
 
     Scaffold(
@@ -219,7 +299,9 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -307,6 +389,62 @@ fun SettingsScreen(
                     title = "通知與背景同步",
                     icon = Icons.Default.Notifications
                 ) {
+                    MotionExpandable(visible = !uiState.hasNotificationPermission) {
+                        Surface(
+                            color = StatusWarning.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Icon(
+                                        imageVector = Icons.Default.NotificationsOff,
+                                        contentDescription = null,
+                                        tint = StatusWarning,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .padding(top = 2.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "尚未開啟系統通知權限",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "課前提醒、作業截止預警與課程公告將無法推送，請授權以接收重要提醒。",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    Button(
+                                        onClick = ::requestOrOpenNotificationSettings,
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (permanentlyDeniedNotif) "前往系統設定" else "開啟通知權限"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     NotificationChannelSwitchRow(
                         title = "課前提醒通知",
                         subtitle = "上課前依設定時間提醒教室與教師",
@@ -868,7 +1006,7 @@ private fun NotificationChannelSwitchRow(
         IconButton(onClick = onOpenChannelSettings) {
             Icon(
                 imageVector = Icons.Default.Tune,
-                contentDescription = "系統通知頻道設定",
+                contentDescription = "開啟「$title」系統通知頻道設定",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )

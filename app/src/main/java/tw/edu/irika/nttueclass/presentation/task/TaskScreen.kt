@@ -1,8 +1,5 @@
 package tw.edu.irika.nttueclass.presentation.task
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +56,7 @@ import tw.edu.irika.nttueclass.domain.model.TaskItem
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.presentation.common.ItemDetailSheet
+import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
 import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
 import tw.edu.irika.nttueclass.ui.motion.MotionTabContent
 import tw.edu.irika.nttueclass.ui.motion.TaskListSkeleton
@@ -72,17 +70,26 @@ fun TaskScreen(
     onNavigateToCourseDetail: (courseId: String) -> Unit,
     isSyncing: Boolean = false,
     onSync: () -> Unit = {},
+    onShowMessage: ((String) -> Unit)? = null,
     viewModel: TaskViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background.luminance() <= 0.5f
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
+    val showMessage: (String) -> Unit = { msg ->
+        if (onShowMessage != null) {
+            onShowMessage(msg)
+        } else {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is TaskEvent.ShowMessage -> {
-                    Toast.makeText(context, event.message, Toast.LENGTH_SHORT).show()
+                    showMessage(event.message)
                 }
             }
         }
@@ -340,7 +347,9 @@ fun TaskScreen(
                         isLoading = state.isLoadingTaskDetail,
                         externalUrl = targetUrl,
                         onDismiss = { viewModel.selectTaskForDetail(null) },
-                        onOpenUrl = { url -> openExternalUrl(context, url) },
+                        onOpenUrl = { url ->
+                            safeOpenUrl(context, url, baseUrl = NttuHttpClient.BASE_URL)?.let(showMessage)
+                        },
                         onNavigateToCourse = if (task.courseId.isNotBlank()) {
                             {
                                 viewModel.selectTaskForDetail(null)
@@ -494,16 +503,5 @@ private fun TaskCard(
                 }
             }
         }
-    }
-}
-
-private fun openExternalUrl(context: Context, url: String) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "無法開啟瀏覽器", Toast.LENGTH_SHORT).show()
     }
 }

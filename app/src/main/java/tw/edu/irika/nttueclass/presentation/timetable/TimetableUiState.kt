@@ -32,6 +32,8 @@ sealed interface TimetableUiState {
         val selectedDay: Int = 1,
         val isWeekView: Boolean = false,
         val currentDayOfWeek: Int = 1,
+        val activePeriodNumber: Int? = null,
+        val nextPeriodNumber: Int? = null,
         val selectedSlotForDetail: TimetableSlot? = null,
         val selectedSlotBuildingName: String = "",
         val slotDialogState: SlotDialogState = SlotDialogState.Hidden,

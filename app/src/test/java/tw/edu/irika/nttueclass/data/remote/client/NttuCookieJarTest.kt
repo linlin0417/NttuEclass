@@ -9,6 +9,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.security.InvalidKeyException
+import javax.crypto.AEADBadTagException
 
 class NttuCookieJarTest {
 
@@ -182,5 +184,84 @@ class NttuCookieJarTest {
         // 存取 /admin/dashboard 應帶入 /admin 路徑專用 Cookie
         val adminCookies = jar.loadForRequest("https://eclass2.nttu.edu.tw/admin/dashboard".toHttpUrl())
         assertTrue(adminCookies.any { it.name == "admin_token" })
+    }
+
+    @Test
+    fun testAeadBadTagDeletesCorruptedEncryptedFileAndRecovers() {
+        val storageFile = File(tempFolder.root, "nttu_cookies.enc")
+        storageFile.writeBytes(byteArrayOf(1, 2, 3, 4, 5))
+
+        var resetCalls = 0
+        val failingOnceCipher = object : NttuCookieJar.CookiePayloadCipher {
+            override fun encrypt(plaintext: ByteArray): ByteArray = plaintext.reversedArray()
+            override fun decrypt(ciphertext: ByteArray): ByteArray {
+                throw AEADBadTagException("mac check failed")
+            }
+            override fun resetKey() {
+                resetCalls++
+            }
+        }
+
+        val jar = NttuCookieJar(storageFile = storageFile, cipherProvider = failingOnceCipher)
+        assertFalse(storageFile.exists())
+        assertFalse(jar.hasValidSession())
+        assertEquals(0, resetCalls)
+
+        val cookie = Cookie.Builder()
+            .name("PHPSESSID")
+            .value("fresh_session")
+            .domain("eclass2.nttu.edu.tw")
+            .path("/")
+            .expiresAt(System.currentTimeMillis() + 3600_000L)
+            .build()
+        jar.saveFromResponse(eclassUrl, listOf(cookie))
+        jar.flushPersistence()
+
+        assertTrue(storageFile.exists())
+        assertTrue(jar.hasValidSession())
+    }
+
+    @Test
+    fun testInvalidatedKeyResetsKeyAndRecoversOnEncrypt() {
+        val storageFile = File(tempFolder.root, "nttu_cookies.enc")
+        storageFile.writeBytes(byteArrayOf(9, 9, 9))
+
+        var resetCalls = 0
+        var encryptAttempts = 0
+        val keyResetCipher = object : NttuCookieJar.CookiePayloadCipher {
+            override fun encrypt(plaintext: ByteArray): ByteArray {
+                encryptAttempts++
+                if (encryptAttempts == 1) {
+                    throw InvalidKeyException("key permanently invalidated")
+                }
+                return plaintext.copyOf()
+            }
+
+            override fun decrypt(ciphertext: ByteArray): ByteArray {
+                throw InvalidKeyException("key permanently invalidated")
+            }
+
+            override fun resetKey() {
+                resetCalls++
+            }
+        }
+
+        val jar = NttuCookieJar(storageFile = storageFile, cipherProvider = keyResetCipher)
+        assertFalse(storageFile.exists())
+        assertEquals(1, resetCalls)
+
+        val cookie = Cookie.Builder()
+            .name("PHPSESSID")
+            .value("recovered_session")
+            .domain("eclass2.nttu.edu.tw")
+            .path("/")
+            .expiresAt(System.currentTimeMillis() + 3600_000L)
+            .build()
+        jar.saveFromResponse(eclassUrl, listOf(cookie))
+        jar.flushPersistence()
+
+        assertTrue(storageFile.exists())
+        assertEquals(2, encryptAttempts)
+        assertEquals(2, resetCalls)
     }
 }

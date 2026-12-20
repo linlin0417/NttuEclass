@@ -13,7 +13,10 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
@@ -29,6 +32,7 @@ class NttuCookieJar(
     interface CookiePayloadCipher {
         fun encrypt(plaintext: ByteArray): ByteArray
         fun decrypt(ciphertext: ByteArray): ByteArray
+        fun resetKey() {}
     }
 
     private class AndroidKeystoreCookieCipher : CookiePayloadCipher {
@@ -80,6 +84,15 @@ class NttuCookieJar(
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
             return cipher.doFinal(encrypted)
+        }
+
+        override fun resetKey() {
+            runCatching {
+                val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+                if (keyStore.containsAlias(KEY_ALIAS)) {
+                    keyStore.deleteEntry(KEY_ALIAS)
+                }
+            }
         }
     }
 
@@ -243,7 +256,10 @@ class NttuCookieJar(
     private fun loadEncryptedFile(file: File): Boolean {
         return try {
             val bytes = file.readBytes()
-            if (bytes.isEmpty()) return false
+            if (bytes.isEmpty()) {
+                runCatching { file.delete() }
+                return false
+            }
             val cipher = activeCipher
             val plaintextBytes = if (cipher != null) {
                 cipher.decrypt(bytes)
@@ -252,9 +268,14 @@ class NttuCookieJar(
             }
             parseAndPopulateJson(String(plaintextBytes, StandardCharsets.UTF_8))
             true
-        } catch (_: Exception) {
-            // Corrupted or undecryptable cookie file (e.g. restored backup): discard safely
+        } catch (e: Exception) {
+            // Corrupted or undecryptable cookie file (e.g. AEADBadTagException / keystore invalidation): discard safely
             runCatching { file.delete() }
+            if (e is InvalidKeyException || e is UnrecoverableKeyException ||
+                e.cause is InvalidKeyException || e.cause is UnrecoverableKeyException
+            ) {
+                runCatching { activeCipher?.resetKey() }
+            }
             false
         }
     }
@@ -306,7 +327,18 @@ class NttuCookieJar(
 
             val rawBytes = rootJson.toString().toByteArray(StandardCharsets.UTF_8)
             val cipher = activeCipher
-            val payloadBytes = if (cipher != null) cipher.encrypt(rawBytes) else rawBytes
+            val payloadBytes = if (cipher != null) {
+                try {
+                    cipher.encrypt(rawBytes)
+                } catch (_: GeneralSecurityException) {
+                    // Keystore key invalidated or corrupted: clear stale file, regenerate key, and retry once
+                    runCatching { file.delete() }
+                    runCatching { cipher.resetKey() }
+                    cipher.encrypt(rawBytes)
+                }
+            } else {
+                rawBytes
+            }
 
             val tempFile = File(file.parentFile, "${file.name}.tmp")
             tempFile.writeBytes(payloadBytes)

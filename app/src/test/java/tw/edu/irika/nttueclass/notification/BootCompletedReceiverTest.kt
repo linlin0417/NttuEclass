@@ -17,8 +17,10 @@ import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
 import tw.edu.irika.nttueclass.domain.auth.ReauthReason
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.testutil.FakeContext
+import java.io.File
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import java.nio.file.Files
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BootCompletedReceiverTest {
@@ -53,14 +55,14 @@ class BootCompletedReceiverTest {
         dispatchers: DispatcherProvider,
         private val shouldThrowOnSync: Boolean = false
     ) : ClassReminderScheduler(
-        context = FakeContext(),
+        context = sharedContext,
         timetableDao = Proxy.newProxyInstance(
             TimetableDao::class.java.classLoader,
             arrayOf(TimetableDao::class.java),
             InvocationHandler { _, _, _ -> null }
         ) as TimetableDao,
         authSessionManager = authSessionManager,
-        prefsRepository = AppPreferencesRepository(FakeContext(), dispatchers),
+        prefsRepository = sharedPrefsRepo,
         dispatchers = dispatchers
     ) {
         var syncCalls = 0
@@ -140,5 +142,28 @@ class BootCompletedReceiverTest {
 
         assertEquals(1, spy.syncCalls)
         assertEquals(0, spy.cancelAllCalls)
+    }
+
+    companion object {
+        private val tempDir: File by lazy {
+            Files.createTempDirectory("nttu-boot-receiver-test").toFile().apply { deleteOnExit() }
+        }
+
+        private val sharedContext = object : FakeContext() {
+            override fun getFilesDir(): File = tempDir
+            override fun getCacheDir(): File = tempDir
+            override fun getExternalFilesDir(type: String?): File = tempDir
+        }
+
+        private val sharedPrefsRepo: AppPreferencesRepository by lazy {
+            AppPreferencesRepository(
+                context = sharedContext,
+                dispatchers = object : DispatcherProvider {
+                    override val io = kotlinx.coroutines.Dispatchers.IO
+                    override val default = kotlinx.coroutines.Dispatchers.Default
+                    override val main = kotlinx.coroutines.Dispatchers.Main
+                }
+            )
+        }
     }
 }

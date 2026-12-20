@@ -14,6 +14,7 @@ import javax.crypto.AEADBadTagException
 
 open class SecureCredentialStorage {
     private val prefs: SharedPreferences
+    private val cacheLock = Any()
 
     // In-memory volatile caches so UI / Flow collectors never block on Main thread for AES-GCM decryption
     @Volatile
@@ -51,16 +52,30 @@ open class SecureCredentialStorage {
 
     /**
      * Pre-warms in-memory caches on an IO dispatcher so subsequent reads on Main never trigger decryption.
+     * Only populates slots that have not already been loaded or written concurrently.
      */
     suspend fun warmUp(ioDispatcher: CoroutineDispatcher = Dispatchers.IO) = withContext(ioDispatcher) {
-        cachedLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
-        cachedStudentId = prefs.getString(KEY_STUDENT_ID, null)
-        studentIdLoaded = true
-        cachedSpecialToken = prefs.getString(KEY_SPECIAL_TOKEN, null)
-        specialTokenLoaded = true
-        cachedDonationInteger = prefs.getLong(KEY_DONATION_INTEGER, 0L)
-        cachedLastAppVersionCode = prefs.getLong(KEY_LAST_APP_VERSION_CODE, 0L)
-        cachedLastSyncTimestamp = prefs.getLong(KEY_LAST_SYNC_TIMESTAMP, 0L)
+        val loggedIn = if (cachedLoggedIn == null) prefs.getBoolean(KEY_IS_LOGGED_IN, false) else null
+        val studentId = if (!studentIdLoaded) prefs.getString(KEY_STUDENT_ID, null) else null
+        val specialToken = if (!specialTokenLoaded) prefs.getString(KEY_SPECIAL_TOKEN, null) else null
+        val donationInteger = if (cachedDonationInteger == null) prefs.getLong(KEY_DONATION_INTEGER, 0L) else null
+        val lastAppVersionCode = if (cachedLastAppVersionCode == null) prefs.getLong(KEY_LAST_APP_VERSION_CODE, 0L) else null
+        val lastSyncTimestamp = if (cachedLastSyncTimestamp == null) prefs.getLong(KEY_LAST_SYNC_TIMESTAMP, 0L) else null
+
+        synchronized(cacheLock) {
+            if (cachedLoggedIn == null && loggedIn != null) cachedLoggedIn = loggedIn
+            if (!studentIdLoaded) {
+                cachedStudentId = studentId
+                studentIdLoaded = true
+            }
+            if (!specialTokenLoaded) {
+                cachedSpecialToken = specialToken
+                specialTokenLoaded = true
+            }
+            if (cachedDonationInteger == null && donationInteger != null) cachedDonationInteger = donationInteger
+            if (cachedLastAppVersionCode == null && lastAppVersionCode != null) cachedLastAppVersionCode = lastAppVersionCode
+            if (cachedLastSyncTimestamp == null && lastSyncTimestamp != null) cachedLastSyncTimestamp = lastSyncTimestamp
+        }
     }
 
     companion object {
@@ -141,8 +156,10 @@ open class SecureCredentialStorage {
 
     fun saveSpecialToken(token: String?) {
         val trimmed = token?.trim()
-        cachedSpecialToken = trimmed
-        specialTokenLoaded = true
+        synchronized(cacheLock) {
+            cachedSpecialToken = trimmed
+            specialTokenLoaded = true
+        }
         prefs.edit()
             .putString(KEY_SPECIAL_TOKEN, trimmed)
             .apply()
@@ -150,12 +167,16 @@ open class SecureCredentialStorage {
 
     fun getDonationInteger(): Long {
         return cachedDonationInteger ?: prefs.getLong(KEY_DONATION_INTEGER, 0L).also {
-            cachedDonationInteger = it
+            synchronized(cacheLock) {
+                if (cachedDonationInteger == null) cachedDonationInteger = it
+            }
         }
     }
 
     fun saveDonationInteger(value: Long) {
-        cachedDonationInteger = value
+        synchronized(cacheLock) {
+            cachedDonationInteger = value
+        }
         prefs.edit()
             .putLong(KEY_DONATION_INTEGER, value)
             .apply()
@@ -164,9 +185,11 @@ open class SecureCredentialStorage {
     fun saveCredentials(studentId: String, password: String) {
         val trimmedId = studentId.trim()
         if (trimmedId.isBlank() || password.isBlank()) return
-        cachedStudentId = trimmedId
-        studentIdLoaded = true
-        cachedLoggedIn = true
+        synchronized(cacheLock) {
+            cachedStudentId = trimmedId
+            studentIdLoaded = true
+            cachedLoggedIn = true
+        }
         prefs.edit()
             .putString(KEY_STUDENT_ID, trimmedId)
             .putString(KEY_PASSWORD, password)
@@ -178,8 +201,12 @@ open class SecureCredentialStorage {
     fun getStudentId(): String? {
         if (studentIdLoaded) return cachedStudentId
         return prefs.getString(KEY_STUDENT_ID, null).also {
-            cachedStudentId = it
-            studentIdLoaded = true
+            synchronized(cacheLock) {
+                if (!studentIdLoaded) {
+                    cachedStudentId = it
+                    studentIdLoaded = true
+                }
+            }
         }
     }
 
@@ -187,14 +214,18 @@ open class SecureCredentialStorage {
 
     fun isLoggedIn(): Boolean {
         return cachedLoggedIn ?: prefs.getBoolean(KEY_IS_LOGGED_IN, false).also {
-            cachedLoggedIn = it
+            synchronized(cacheLock) {
+                if (cachedLoggedIn == null) cachedLoggedIn = it
+            }
         }
     }
 
     fun clearCredentials() {
-        cachedStudentId = null
-        studentIdLoaded = true
-        cachedLoggedIn = false
+        synchronized(cacheLock) {
+            cachedStudentId = null
+            studentIdLoaded = true
+            cachedLoggedIn = false
+        }
         prefs.edit()
             .remove(KEY_STUDENT_ID)
             .remove(KEY_PASSWORD)
@@ -205,12 +236,16 @@ open class SecureCredentialStorage {
 
     fun getLastAppVersionCode(): Long {
         return cachedLastAppVersionCode ?: prefs.getLong(KEY_LAST_APP_VERSION_CODE, 0L).also {
-            cachedLastAppVersionCode = it
+            synchronized(cacheLock) {
+                if (cachedLastAppVersionCode == null) cachedLastAppVersionCode = it
+            }
         }
     }
 
     fun saveLastAppVersionCode(code: Long) {
-        cachedLastAppVersionCode = code
+        synchronized(cacheLock) {
+            cachedLastAppVersionCode = code
+        }
         prefs.edit()
             .putLong(KEY_LAST_APP_VERSION_CODE, code)
             .apply()
@@ -218,12 +253,16 @@ open class SecureCredentialStorage {
 
     fun getLastSyncTimestamp(): Long {
         return cachedLastSyncTimestamp ?: prefs.getLong(KEY_LAST_SYNC_TIMESTAMP, 0L).also {
-            cachedLastSyncTimestamp = it
+            synchronized(cacheLock) {
+                if (cachedLastSyncTimestamp == null) cachedLastSyncTimestamp = it
+            }
         }
     }
 
     fun saveLastSyncTimestamp(timestamp: Long) {
-        cachedLastSyncTimestamp = timestamp
+        synchronized(cacheLock) {
+            cachedLastSyncTimestamp = timestamp
+        }
         prefs.edit()
             .putLong(KEY_LAST_SYNC_TIMESTAMP, timestamp)
             .apply()

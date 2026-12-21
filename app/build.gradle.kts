@@ -4,8 +4,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.play.publisher)
 }
 
+import com.github.triplet.gradle.androidpublisher.ReleaseStatus
 import java.util.Properties
 
 val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -113,6 +115,16 @@ kotlin {
 composeCompiler {
     reportsDestination = layout.buildDirectory.dir("compose_compiler")
     metricsDestination = layout.buildDirectory.dir("compose_compiler")
+}
+
+val playServiceAccountFile = rootProject.file("play-service-account.json")
+play {
+    if (playServiceAccountFile.exists()) {
+        serviceAccountCredentials.set(playServiceAccountFile)
+    }
+    track.set("internal")
+    releaseStatus.set(ReleaseStatus.COMPLETED)
+    defaultToAppBundles.set(true)
 }
 
 dependencies {

@@ -1,8 +1,8 @@
 package tw.edu.irika.nttueclass
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import tw.edu.irika.nttueclass.notification.NotificationHelper
+import tw.edu.irika.nttueclass.performance.AdaptivePerformanceController
 import tw.edu.irika.nttueclass.presentation.common.MainScaffold
 
 @Immutable
@@ -27,13 +28,13 @@ class MainActivity : ComponentActivity() {
 
     private val _deepLinkTarget = MutableStateFlow<DeepLinkTarget?>(null)
     val deepLinkTarget: StateFlow<DeepLinkTarget?> = _deepLinkTarget.asStateFlow()
+    private lateinit var performanceController: AdaptivePerformanceController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            window.setFrameRateBoostOnTouchEnabled(true)
-        }
+        performanceController = AdaptivePerformanceController(this)
+        performanceController.attachWindow()
         parseDeepLink(intent)
         setContent {
             val targetState = deepLinkTarget.collectAsStateWithLifecycle()
@@ -42,6 +43,26 @@ class MainActivity : ComponentActivity() {
                 onDeepLinkConsumed = ::clearDeepLink
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        performanceController.onResume()
+    }
+
+    override fun onPause() {
+        performanceController.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        performanceController.onDestroy()
+        super.onDestroy()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        performanceController.onUserInteraction()
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onNewIntent(intent: Intent) {

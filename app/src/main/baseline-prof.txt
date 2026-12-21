@@ -23,11 +23,24 @@ HSPLtw/edu/irika/nttueclass/presentation/dashboard/**->**(**)**
 Ltw/edu/irika/nttueclass/presentation/timetable/**;
 HSPLtw/edu/irika/nttueclass/presentation/timetable/**->**(**)**
 Ltw/edu/irika/nttueclass/presentation/course/**;
+HSPLtw/edu/irika/nttueclass/presentation/course/**->**(**)**
 Ltw/edu/irika/nttueclass/presentation/task/**;
+HSPLtw/edu/irika/nttueclass/presentation/task/**->**(**)**
 Ltw/edu/irika/nttueclass/presentation/settings/**;
+HSPLtw/edu/irika/nttueclass/presentation/settings/**->**(**)**
 Ltw/edu/irika/nttueclass/presentation/pass/**;
+HSPLtw/edu/irika/nttueclass/presentation/pass/**->**(**)**
 Ltw/edu/irika/nttueclass/presentation/donation/**;
 Ltw/edu/irika/nttueclass/presentation/auth/**;
+HSPLtw/edu/irika/nttueclass/presentation/auth/**->**(**)**
+
+# Performance controller & data layer
+Ltw/edu/irika/nttueclass/performance/**;
+HSPLtw/edu/irika/nttueclass/performance/**->**(**)**
+Ltw/edu/irika/nttueclass/data/local/**;
+HSPLtw/edu/irika/nttueclass/data/local/**->**(**)**
+Ltw/edu/irika/nttueclass/data/repository/**;
+HSPLtw/edu/irika/nttueclass/data/repository/**->**(**)**
 
 # Domain models & auth state
 Ltw/edu/irika/nttueclass/domain/model/**;

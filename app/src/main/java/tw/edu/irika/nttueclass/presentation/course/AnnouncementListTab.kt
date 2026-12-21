@@ -220,8 +220,7 @@ fun AnnouncementListTab(
             ) { announcement ->
                 AnnouncementCard(
                     announcement = announcement,
-                    onClick = { onSelectAnnouncement(announcement) },
-                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                    onClick = { onSelectAnnouncement(announcement) }
                 )
             }
         }

@@ -24,6 +24,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -78,6 +80,7 @@ fun DashboardSkeleton(modifier: Modifier = Modifier) {
         Column(
             modifier = modifier
                 .fillMaxSize()
+                .clearAndSetSemantics { contentDescription = "載入中" }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -147,7 +150,8 @@ fun DashboardSkeleton(modifier: Modifier = Modifier) {
 }
 
 /**
- * Skeleton placeholder matching the Timetable layout (controls bar and period rows).
+ * Skeleton placeholder matching the default Timetable DayTimelineView layout
+ * (controls bar and period rows) with minimal LayoutNodes and shader instances.
  */
 @Composable
 fun TimetableSkeleton(modifier: Modifier = Modifier) {
@@ -155,8 +159,9 @@ fun TimetableSkeleton(modifier: Modifier = Modifier) {
         Column(
             modifier = modifier
                 .fillMaxSize()
+                .clearAndSetSemantics { contentDescription = "載入中" }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Controls bar
             Row(
@@ -171,46 +176,23 @@ fun TimetableSkeleton(modifier: Modifier = Modifier) {
                 }
             }
 
-            // Day header pills
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Spacer(modifier = Modifier.width(40.dp))
-                repeat(5) {
+            // Period rows matching DayTimelineView (left time slot + single full-width card)
+            repeat(7) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(76.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     SkeletonBox(
-                        modifier = Modifier.weight(1f).height(28.dp),
+                        modifier = Modifier.width(68.dp).height(48.dp),
                         cornerRadius = 8.dp
                     )
-                }
-            }
-
-            // Period rows
-            repeat(6) { rowIndex ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.width(40.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        SkeletonBox(modifier = Modifier.fillMaxWidth().height(12.dp))
-                        SkeletonBox(modifier = Modifier.fillMaxWidth(0.75f).height(10.dp))
-                    }
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        repeat(5) { colIndex ->
-                            val height = if ((rowIndex + colIndex) % 3 == 0) 64.dp else 56.dp
-                            SkeletonBox(
-                                modifier = Modifier.weight(1f).height(height),
-                                cornerRadius = 10.dp
-                            )
-                        }
-                    }
+                    SkeletonBox(
+                        modifier = Modifier.weight(1f).height(76.dp),
+                        cornerRadius = 10.dp
+                    )
                 }
             }
         }
@@ -226,6 +208,7 @@ fun CourseListSkeleton(modifier: Modifier = Modifier) {
         Column(
             modifier = modifier
                 .fillMaxSize()
+                .clearAndSetSemantics { contentDescription = "載入中" }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -261,6 +244,7 @@ fun TaskListSkeleton(modifier: Modifier = Modifier) {
         Column(
             modifier = modifier
                 .fillMaxSize()
+                .clearAndSetSemantics { contentDescription = "載入中" }
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

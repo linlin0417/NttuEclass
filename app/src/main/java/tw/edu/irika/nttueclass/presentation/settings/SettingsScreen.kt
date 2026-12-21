@@ -4,14 +4,15 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -23,11 +24,14 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -48,10 +52,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,11 +81,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,7 +110,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.collections.immutable.ImmutableSet
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import tw.edu.irika.nttueclass.BuildConfig
 import tw.edu.irika.nttueclass.data.local.preferences.ThemeMode
 import tw.edu.irika.nttueclass.domain.auth.SessionState
@@ -129,7 +147,6 @@ private val THEME_OPTIONS = listOf(
     ThemeMode.LIGHT to "淺色",
     ThemeMode.DARK to "深色"
 )
-private val SettingsCardShape = RoundedCornerShape(16.dp)
 private val SettingsBannerShape = RoundedCornerShape(12.dp)
 private val SettingsButtonShape = RoundedCornerShape(8.dp)
 private val SettingsBadgeShape = RoundedCornerShape(6.dp)
@@ -137,7 +154,14 @@ private const val PRIVACY_POLICY_URL = "https://github.com/linin017/NttuEclass/b
 private const val PREFS_UI_FLAGS = "nttu_ui_prefs"
 private const val KEY_NOTIF_PERMISSION_PROMPTED = "notif_permission_prompted"
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private enum class CardSegmentPosition {
+    SINGLE,
+    TOP,
+    MIDDLE,
+    BOTTOM
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
@@ -153,31 +177,26 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    val uiPrefs = remember(context) {
-        context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
-    }
-    var permanentlyDeniedNotif by remember {
-        mutableStateOf(
-            uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false) &&
-                activity != null &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(
-                    activity,
-                    Manifest.permission.POST_NOTIFICATIONS
-                )
-        )
-    }
+
+    var permanentlyDeniedNotif by remember { mutableStateOf(false) }
+    val latestPermanentlyDeniedNotif by rememberUpdatedState(permanentlyDeniedNotif)
 
     var showStartTimePicker by remember { mutableStateOf(false) }
     var showEndTimePicker by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
-    fun showErrorSnackbar(message: String) {
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar(
-                message = message,
-                duration = SnackbarDuration.Short
-            )
+    val displayVersionName = BuildConfig.VERSION_NAME
+    val displayVersionCode = BuildConfig.VERSION_CODE.toLong()
+
+    val showErrorSnackbar: (String) -> Unit = remember(snackbarHostState, coroutineScope) {
+        { message ->
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    duration = SnackbarDuration.Short
+                )
+            }
         }
     }
 
@@ -200,30 +219,37 @@ fun SettingsScreen(
         }
     }
 
-    val (displayVersionName, displayVersionCode) = remember(context) {
-        try {
-            val pInfo = context.packageManager.getPackageInfo(
-                context.packageName,
-                PackageManager.PackageInfoFlags.of(0)
-            )
-            (pInfo.versionName ?: BuildConfig.VERSION_NAME) to pInfo.longVersionCode
-        } catch (_: Exception) {
-            BuildConfig.VERSION_NAME to BuildConfig.VERSION_CODE.toLong()
+    // Load notification permission flag asynchronously to avoid main-thread SharedPreferences disk I/O
+    LaunchedEffect(context, activity) {
+        val prompted = withContext(Dispatchers.IO) {
+            context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
         }
+        val shouldShowRationale = activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        permanentlyDeniedNotif = prompted && !shouldShowRationale
     }
 
     // Refresh notification & exact alarm permission status when returning from system settings
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, context, activity) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
-                val prompted = uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
-                val shouldShowRationale = activity != null &&
-                    ActivityCompat.shouldShowRequestPermissionRationale(
-                        activity,
-                        Manifest.permission.POST_NOTIFICATIONS
-                    )
-                permanentlyDeniedNotif = prompted && !shouldShowRationale
+                coroutineScope.launch {
+                    val prompted = withContext(Dispatchers.IO) {
+                        context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
+                            .getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+                    }
+                    val shouldShowRationale = activity != null &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                            activity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        )
+                    permanentlyDeniedNotif = prompted && !shouldShowRationale
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -239,46 +265,108 @@ fun SettingsScreen(
         }
     }
 
-    fun openAppNotificationSettings() {
-        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        }
-        safeOpenSettingsIntent(context, intent, "無法開啟應用程式通知設定")?.let(::showErrorSnackbar)
-    }
-
-    fun requestOrOpenNotificationSettings() {
-        val prompted = uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
-        val shouldShowRationale = activity != null &&
-            ActivityCompat.shouldShowRequestPermissionRationale(
-                activity,
-                Manifest.permission.POST_NOTIFICATIONS
-            )
-        if (permanentlyDeniedNotif || (prompted && !shouldShowRationale)) {
-            openAppNotificationSettings()
-        } else {
-            uiPrefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    val openAppNotificationSettings: () -> Unit = remember(context, showErrorSnackbar) {
+        {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+            safeOpenSettingsIntent(context, intent, "無法開啟應用程式通知設定")?.let(showErrorSnackbar)
         }
     }
 
-    fun openNotificationChannelSettings(channelId: String) {
-        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+    val requestOrOpenNotificationSettings: () -> Unit = remember(
+        context,
+        activity,
+        coroutineScope,
+        notificationPermissionLauncher,
+        openAppNotificationSettings
+    ) {
+        {
+            coroutineScope.launch {
+                val prompted = withContext(Dispatchers.IO) {
+                    context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
+                        .getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+                }
+                val shouldShowRationale = activity != null &&
+                    ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    )
+                if (latestPermanentlyDeniedNotif || (prompted && !shouldShowRationale)) {
+                    openAppNotificationSettings()
+                } else {
+                    withContext(Dispatchers.IO) {
+                        context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true)
+                            .apply()
+                    }
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
         }
-        safeOpenSettingsIntent(context, intent, "無法開啟通知頻道設定")?.let(::showErrorSnackbar)
     }
 
-    fun openExactAlarmSettings() {
-        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-            data = Uri.parse("package:${context.packageName}")
+    val openNotificationChannelSettings: (String) -> Unit = remember(context, showErrorSnackbar) {
+        { channelId ->
+            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+            }
+            safeOpenSettingsIntent(context, intent, "無法開啟通知頻道設定")?.let(showErrorSnackbar)
         }
-        safeOpenSettingsIntent(context, intent, "無法開啟準時鬧鐘權限設定")?.let(::showErrorSnackbar)
     }
 
-    fun openUrl(url: String) {
-        safeOpenUrl(context, url)?.let(::showErrorSnackbar)
+    val openClassReminderChannel: () -> Unit = remember(openNotificationChannelSettings) {
+        { openNotificationChannelSettings(NotificationHelper.CHANNEL_CLASS_REMINDER) }
     }
+    val openTaskAlertChannel: () -> Unit = remember(openNotificationChannelSettings) {
+        { openNotificationChannelSettings(NotificationHelper.CHANNEL_TASK_ALERT) }
+    }
+    val openAnnouncementChannel: () -> Unit = remember(openNotificationChannelSettings) {
+        { openNotificationChannelSettings(NotificationHelper.CHANNEL_ANNOUNCEMENT) }
+    }
+    val openAuthAlertChannel: () -> Unit = remember(openNotificationChannelSettings) {
+        { openNotificationChannelSettings(NotificationHelper.CHANNEL_AUTH_ALERT) }
+    }
+
+    val openExactAlarmSettings: () -> Unit = remember(context, showErrorSnackbar) {
+        {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+            safeOpenSettingsIntent(context, intent, "無法開啟準時鬧鐘權限設定")?.let(showErrorSnackbar)
+        }
+    }
+
+    val openUrl: (String) -> Unit = remember(context, showErrorSnackbar) {
+        { url ->
+            safeOpenUrl(context, url)?.let(showErrorSnackbar)
+        }
+    }
+
+    val onShowStartTimePicker: () -> Unit = remember { { showStartTimePicker = true } }
+    val onShowEndTimePicker: () -> Unit = remember { { showEndTimePicker = true } }
+    val onShowPrivacyDialog: () -> Unit = remember { { showPrivacyDialog = true } }
+    val onShowAboutDialog: () -> Unit = remember { { showAboutDialog = true } }
+
+    val onAutoReloginChanged = remember(viewModel) { viewModel::setAutoReloginEnabled }
+    val onClassReminderEnabledChanged = remember(viewModel) { viewModel::setClassReminderEnabled }
+    val onClassReminderLeadMinutesChanged = remember(viewModel) { viewModel::setClassReminderLeadMinutes }
+    val onConsecutiveClassesChanged = remember(viewModel) { viewModel::setConsecutiveClassesFirstOnly }
+    val onTaskAlertEnabledChanged = remember(viewModel) { viewModel::setTaskAlertEnabled }
+    val onToggleTaskAlertMilestone = remember(viewModel) { viewModel::toggleTaskAlertMilestone }
+    val onAnnouncementAlertEnabledChanged = remember(viewModel) { viewModel::setAnnouncementAlertEnabled }
+    val onBundleAnnouncementsChanged = remember(viewModel) { viewModel::setBundleAnnouncements }
+    val onAuthAlertEnabledChanged = remember(viewModel) { viewModel::setAuthAlertEnabled }
+    val onQuietHoursEnabledChanged = remember(viewModel) { viewModel::setQuietHoursEnabled }
+    val onSyncIntervalChanged = remember(viewModel) { viewModel::setSyncIntervalHours }
+    val onSyncWifiOnlyChanged = remember(viewModel) { viewModel::setSyncWifiOnly }
+    val onThemeModeChanged = remember(viewModel) { viewModel::setThemeMode }
+    val onReducedMotionChanged = remember(viewModel) { viewModel::setReducedMotion }
+    val onTokenInputChange = remember(viewModel) { viewModel::onTokenInputChange }
+    val onClearToken = remember(viewModel) { viewModel::clearToken }
+    val onSaveToken = remember(viewModel) { viewModel::saveToken }
 
     Scaffold(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -313,511 +401,151 @@ fun SettingsScreen(
                 .consumeWindowInsets(innerPadding)
                 .imePadding(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.Top
         ) {
             // 1. 帳號與認證
-            item(key = "section_account", contentType = "card") {
-                SettingsSectionCard(
-                    title = "帳號與認證",
-                    icon = Icons.Default.AccountCircle
-                ) {
-                    val (badgeText, badgeColor) = when (uiState.sessionState) {
-                        is SessionState.Authenticated -> "已驗證" to StatusSuccess
-                        is SessionState.Refreshing -> "驗證中" to MaterialTheme.colorScheme.primary
-                        is SessionState.Authenticating -> "登入中" to MaterialTheme.colorScheme.primary
-                        is SessionState.ReauthRequired -> "需重新登入" to StatusWarning
-                        is SessionState.LockedOut -> "已鎖定" to StatusUrgent
-                        SessionState.LoggedOut -> "未登入" to MaterialTheme.colorScheme.outline
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = uiState.studentId?.takeIf { it.isNotBlank() }?.let { "學號：$it" }
-                                    ?: "尚未登入學生帳號",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Surface(
-                                color = badgeColor.copy(alpha = 0.14f),
-                                shape = SettingsBadgeShape
-                            ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeColor,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
-                        if (uiState.isAuthenticated) {
-                            OutlinedButton(onClick = onOpenLogout) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Logout,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("登出")
-                            }
-                        } else {
-                            Button(onClick = onOpenLogin) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Login,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    if (uiState.sessionState is SessionState.ReauthRequired) "重新登入" else "登入"
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                    SettingsSwitchRow(
-                        title = "自動重新登入",
-                        subtitle = "Session 過期時自動透過本機加密憑證靜默續期",
-                        checked = uiState.autoReloginEnabled,
-                        onCheckedChange = viewModel::setAutoReloginEnabled
-                    )
-                }
+            item(key = "section_account", contentType = "card_single") {
+                AccountSectionCard(
+                    sessionState = uiState.sessionState,
+                    studentId = uiState.studentId,
+                    isAuthenticated = uiState.isAuthenticated,
+                    autoReloginEnabled = uiState.autoReloginEnabled,
+                    onOpenLogin = onOpenLogin,
+                    onOpenLogout = onOpenLogout,
+                    onAutoReloginChange = onAutoReloginChanged
+                )
             }
 
-            // 2. 通知與背景同步
-            item(key = "section_notifications", contentType = "card") {
-                SettingsSectionCard(
-                    title = "通知與背景同步",
-                    icon = Icons.Default.Notifications
-                ) {
-                    MotionExpandable(visible = !uiState.hasNotificationPermission) {
-                        Surface(
-                            color = StatusWarning.copy(alpha = 0.14f),
-                            shape = SettingsBannerShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Icon(
-                                        imageVector = Icons.Default.NotificationsOff,
-                                        contentDescription = null,
-                                        tint = StatusWarning,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .padding(top = 2.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "尚未開啟系統通知權限",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = "課前提醒、作業截止預警與課程公告將無法推送，請授權以接收重要提醒。",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    Button(
-                                        onClick = ::requestOrOpenNotificationSettings,
-                                        shape = SettingsButtonShape
-                                    ) {
-                                        Text(
-                                            text = if (permanentlyDeniedNotif) "前往系統設定" else "開啟通知權限"
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+            item(key = "spacer_after_account", contentType = "spacer") {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
 
-                    NotificationChannelSwitchRow(
-                        title = "課前提醒通知",
-                        subtitle = "上課前依設定時間提醒教室與教師",
-                        checked = uiState.classReminderEnabled,
-                        onCheckedChange = viewModel::setClassReminderEnabled,
-                        onOpenChannelSettings = {
-                            openNotificationChannelSettings(NotificationHelper.CHANNEL_CLASS_REMINDER)
-                        }
-                    )
+            // 2. 通知與背景同步 (split into lightweight grouped segments to avoid monolithic frame stalls)
+            item(key = "notif_header", contentType = "card_top") {
+                NotificationHeaderSegment(
+                    hasNotificationPermission = uiState.hasNotificationPermission,
+                    permanentlyDeniedNotif = permanentlyDeniedNotif,
+                    onRequestOrOpenNotificationSettings = requestOrOpenNotificationSettings
+                )
+            }
 
-                    MotionExpandable(visible = uiState.classReminderEnabled) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp, bottom = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "課前提前時間",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                LEAD_MINUTE_OPTIONS.forEach { minutes ->
-                                    FilterChip(
-                                        selected = uiState.classReminderLeadMinutes == minutes,
-                                        onClick = { viewModel.setClassReminderLeadMinutes(minutes) },
-                                        label = { Text("${minutes} 分鐘") }
-                                    )
-                                }
-                            }
-                            SettingsSwitchRow(
-                                title = "連堂課僅提醒第一節",
-                                subtitle = "同一課程連續節次僅在第一節開始前響鈴",
-                                checked = uiState.consecutiveClassesFirstOnly,
-                                onCheckedChange = viewModel::setConsecutiveClassesFirstOnly
-                            )
-                        }
-                    }
+            item(key = "notif_class_reminder", contentType = "notif_expandable") {
+                ClassReminderSegment(
+                    classReminderEnabled = uiState.classReminderEnabled,
+                    classReminderLeadMinutes = uiState.classReminderLeadMinutes,
+                    consecutiveClassesFirstOnly = uiState.consecutiveClassesFirstOnly,
+                    onEnabledChange = onClassReminderEnabledChanged,
+                    onLeadMinutesChange = onClassReminderLeadMinutesChanged,
+                    onConsecutiveFirstOnlyChange = onConsecutiveClassesChanged,
+                    onOpenChannelSettings = openClassReminderChannel
+                )
+            }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+            item(key = "notif_exact_alarm", contentType = "notif_status") {
+                ExactAlarmSegment(
+                    canScheduleExactAlarms = uiState.canScheduleExactAlarms,
+                    onOpenExactAlarmSettings = openExactAlarmSettings
+                )
+            }
 
-                    // Exact alarm permission status
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Alarm,
-                                contentDescription = null,
-                                tint = if (uiState.canScheduleExactAlarms) StatusSuccess else StatusWarning,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "準時鬧鐘權限",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = if (uiState.canScheduleExactAlarms) {
-                                        "已授權（可準時觸發課前提醒）"
-                                    } else {
-                                        "未授權（目前僅使用系統彈性排程）"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (uiState.canScheduleExactAlarms) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        StatusWarning
-                                    }
-                                )
-                            }
-                        }
-                        if (!uiState.canScheduleExactAlarms) {
-                            TextButton(onClick = ::openExactAlarmSettings) {
-                                Text("前往授權")
-                            }
-                        }
-                    }
+            item(key = "notif_task_alert", contentType = "notif_expandable") {
+                TaskAlertSegment(
+                    taskAlertEnabled = uiState.taskAlertEnabled,
+                    taskAlertMilestonesHours = uiState.taskAlertMilestonesHours,
+                    onEnabledChange = onTaskAlertEnabledChanged,
+                    onToggleMilestone = onToggleTaskAlertMilestone,
+                    onOpenChannelSettings = openTaskAlertChannel
+                )
+            }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+            item(key = "notif_announcement", contentType = "notif_expandable") {
+                AnnouncementAlertSegment(
+                    announcementAlertEnabled = uiState.announcementAlertEnabled,
+                    bundleAnnouncements = uiState.bundleAnnouncements,
+                    onEnabledChange = onAnnouncementAlertEnabledChanged,
+                    onBundleChange = onBundleAnnouncementsChanged,
+                    onOpenChannelSettings = openAnnouncementChannel
+                )
+            }
 
-                    NotificationChannelSwitchRow(
-                        title = "作業與測驗截止預警",
-                        subtitle = "截止前自動推送倒數提醒",
-                        checked = uiState.taskAlertEnabled,
-                        onCheckedChange = viewModel::setTaskAlertEnabled,
-                        onOpenChannelSettings = {
-                            openNotificationChannelSettings(NotificationHelper.CHANNEL_TASK_ALERT)
-                        }
-                    )
+            item(key = "notif_auth_alert", contentType = "notif_switch") {
+                AuthAlertSegment(
+                    authAlertEnabled = uiState.authAlertEnabled,
+                    onEnabledChange = onAuthAlertEnabledChanged,
+                    onOpenChannelSettings = openAuthAlertChannel
+                )
+            }
 
-                    MotionExpandable(visible = uiState.taskAlertEnabled) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp, bottom = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "作業預警門檻（可複選）",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                TASK_MILESTONE_OPTIONS.forEach { (hours, label) ->
-                                    FilterChip(
-                                        selected = uiState.taskAlertMilestonesHours.contains(hours),
-                                        onClick = { viewModel.toggleTaskAlertMilestone(hours) },
-                                        label = { Text(label) }
-                                    )
-                                }
-                            }
-                        }
-                    }
+            item(key = "notif_quiet_hours", contentType = "notif_expandable") {
+                QuietHoursSegment(
+                    quietHoursEnabled = uiState.quietHoursEnabled,
+                    quietStartHour = uiState.quietStartHour,
+                    quietStartMinute = uiState.quietStartMinute,
+                    quietEndHour = uiState.quietEndHour,
+                    quietEndMinute = uiState.quietEndMinute,
+                    onEnabledChange = onQuietHoursEnabledChanged,
+                    onOpenStartPicker = onShowStartTimePicker,
+                    onOpenEndPicker = onShowEndTimePicker
+                )
+            }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+            item(key = "notif_sync", contentType = "card_bottom") {
+                SyncSettingsSegment(
+                    syncIntervalHours = uiState.syncIntervalHours,
+                    syncWifiOnly = uiState.syncWifiOnly,
+                    onSyncIntervalChange = onSyncIntervalChanged,
+                    onSyncWifiOnlyChange = onSyncWifiOnlyChanged
+                )
+            }
 
-                    NotificationChannelSwitchRow(
-                        title = "課程公告更新通知",
-                        subtitle = "背景同步發現新公告時推送提醒",
-                        checked = uiState.announcementAlertEnabled,
-                        onCheckedChange = viewModel::setAnnouncementAlertEnabled,
-                        onOpenChannelSettings = {
-                            openNotificationChannelSettings(NotificationHelper.CHANNEL_ANNOUNCEMENT)
-                        }
-                    )
-
-                    MotionExpandable(visible = uiState.announcementAlertEnabled) {
-                        Column(modifier = Modifier.padding(top = 4.dp)) {
-                            SettingsSwitchRow(
-                                title = "多則公告合併摘要",
-                                subtitle = "一次有多則新公告時合併為單一摘要通知",
-                                checked = uiState.bundleAnnouncements,
-                                onCheckedChange = viewModel::setBundleAnnouncements
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-
-                    NotificationChannelSwitchRow(
-                        title = "登入失效提醒",
-                        subtitle = "學園 Session 無法自動續期時通知您",
-                        checked = uiState.authAlertEnabled,
-                        onCheckedChange = viewModel::setAuthAlertEnabled,
-                        onOpenChannelSettings = {
-                            openNotificationChannelSettings(NotificationHelper.CHANNEL_AUTH_ALERT)
-                        }
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-
-                    // Quiet hours
-                    SettingsSwitchRow(
-                        title = "勿擾時段",
-                        subtitle = "在指定時段內暫停推送一般提醒通知",
-                        checked = uiState.quietHoursEnabled,
-                        onCheckedChange = viewModel::setQuietHoursEnabled
-                    )
-
-                    MotionExpandable(visible = uiState.quietHoursEnabled) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { showStartTimePicker = true },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Schedule,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "開始 ${formatTime(uiState.quietStartHour, uiState.quietStartMinute)}",
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { showEndTimePicker = true },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Schedule,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "結束 ${formatTime(uiState.quietEndHour, uiState.quietEndMinute)}",
-                                    fontFamily = FontFamily.Monospace
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-
-                    // Background sync interval
-                    Text(
-                        text = "背景同步頻率",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        SYNC_INTERVAL_OPTIONS.forEach { (hours, label) ->
-                            FilterChip(
-                                selected = uiState.syncIntervalHours == hours,
-                                onClick = { viewModel.setSyncIntervalHours(hours) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    SettingsSwitchRow(
-                        title = "僅在 Wi-Fi 下同步",
-                        subtitle = "避免在行動數據下執行背景資料更新",
-                        checked = uiState.syncWifiOnly,
-                        onCheckedChange = viewModel::setSyncWifiOnly
-                    )
-                }
+            item(key = "spacer_after_notif", contentType = "spacer") {
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
             // 3. 外觀與動態
-            item(key = "section_appearance", contentType = "card") {
-                SettingsSectionCard(
-                    title = "外觀與動態",
-                    icon = Icons.Default.Palette
-                ) {
-                    Text(
-                        text = "主題模式",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        THEME_OPTIONS.forEachIndexed { index, (mode, label) ->
-                            SegmentedButton(
-                                selected = uiState.themeMode == mode,
-                                onClick = { viewModel.setThemeMode(mode) },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = THEME_OPTIONS.size
-                                )
-                            ) {
-                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    SettingsSwitchRow(
-                        title = "減少動態效果",
-                        subtitle = "降低頁面轉場、骨架屏閃光與圖示旋轉動畫",
-                        checked = uiState.reducedMotion,
-                        onCheckedChange = viewModel::setReducedMotion
-                    )
-                }
+            item(key = "section_appearance", contentType = "card_single") {
+                AppearanceSectionCard(
+                    themeMode = uiState.themeMode,
+                    reducedMotion = uiState.reducedMotion,
+                    onThemeModeChange = onThemeModeChanged,
+                    onReducedMotionChange = onReducedMotionChanged
+                )
             }
 
-            // 4. NttuEPass 數位證件
-            item(key = "section_pass_token", contentType = "card") {
-                SettingsSectionCard(
-                    title = "NttuEPass 數位證件",
-                    icon = Icons.Default.Key
-                ) {
-                    Text(
-                        text = "目前狀態：${uiState.tokenStatusText}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "未填寫時系統會自動使用 128 個 '0' 作為佔位符。不足 128 位將自動補 '0'，超出則自動截斷。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = uiState.tokenInput,
-                        onValueChange = viewModel::onTokenInputChange,
-                        label = { Text("128-bit 專屬 Token") },
-                        placeholder = { Text("留空使用預設佔位符") },
-                        modifier = Modifier.fillMaxWidth(),
-                        supportingText = {
-                            Text(
-                                text = "長度：${uiState.tokenInput.trim().length} / 128",
-                                fontFamily = FontFamily.Monospace
-                            )
-                        },
-                        maxLines = 3
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        OutlinedButton(onClick = viewModel::clearToken) {
-                            Text("清除並還原")
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(onClick = viewModel::saveToken) {
-                            Text("儲存 Token")
-                        }
-                    }
-                }
+            item(key = "spacer_after_appearance", contentType = "spacer") {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            // 4. NttuEPass 數位證件 (header and input separated so typing only recomposes the input segment)
+            item(key = "pass_token_header", contentType = "card_top") {
+                PassTokenHeaderSegment(tokenStatusText = uiState.tokenStatusText)
+            }
+
+            item(key = "pass_token_input", contentType = "token_input") {
+                PassTokenInputSegment(
+                    tokenInput = uiState.tokenInput,
+                    onTokenInputChange = onTokenInputChange,
+                    onClearToken = onClearToken,
+                    onSaveToken = onSaveToken
+                )
+            }
+
+            item(key = "spacer_after_pass", contentType = "spacer") {
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
             // 5. 支持與關於
-            item(key = "section_about", contentType = "card") {
-                SettingsSectionCard(
-                    title = "支持與關於",
-                    icon = Icons.Default.Info
-                ) {
-                    SettingsNavigationRow(
-                        icon = Icons.Default.Favorite,
-                        title = "贊助支持 NttuEclass",
-                        subtitle = "查看贊助成就徽章或請作者喝杯咖啡",
-                        onClick = onNavigateToDonation
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    SettingsNavigationRow(
-                        icon = Icons.Default.PrivacyTip,
-                        title = "隱私權政策",
-                        subtitle = "完全本地化、無廣告追蹤與 Keystore 加密保護",
-                        onClick = { showPrivacyDialog = true }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    SettingsNavigationRow(
-                        icon = Icons.Default.Info,
-                        title = "關於與版本資訊",
-                        subtitle = "版本 $displayVersionName (Build $displayVersionCode)",
-                        onClick = { showAboutDialog = true }
-                    )
-                }
+            item(key = "section_about", contentType = "card_single") {
+                AboutSectionCard(
+                    displayVersionName = displayVersionName,
+                    displayVersionCode = displayVersionCode,
+                    onNavigateToDonation = onNavigateToDonation,
+                    onShowPrivacyDialog = onShowPrivacyDialog,
+                    onShowAboutDialog = onShowAboutDialog
+                )
             }
 
-            item(key = "bottom_spacer") {
+            item(key = "bottom_spacer", contentType = "spacer") {
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
@@ -904,45 +632,879 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsSectionCard(
-    title: String,
-    icon: ImageVector,
-    content: @Composable ColumnScope.() -> Unit
+private fun AccountSectionCard(
+    sessionState: SessionState,
+    studentId: String?,
+    isAuthenticated: Boolean,
+    autoReloginEnabled: Boolean,
+    onOpenLogin: () -> Unit,
+    onOpenLogout: () -> Unit,
+    onAutoReloginChange: (Boolean) -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = SettingsCardShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-    ) {
-        Column(
+    SettingsCardSegment(position = CardSegmentPosition.SINGLE) {
+        SettingsSectionHeader(
+            title = "帳號與認證",
+            icon = Icons.Default.AccountCircle
+        )
+        val (badgeText, badgeColor) = when (sessionState) {
+            is SessionState.Authenticated -> "已驗證" to StatusSuccess
+            is SessionState.Refreshing -> "驗證中" to MaterialTheme.colorScheme.primary
+            is SessionState.Authenticating -> "登入中" to MaterialTheme.colorScheme.primary
+            is SessionState.ReauthRequired -> "需重新登入" to StatusWarning
+            is SessionState.LockedOut -> "已鎖定" to StatusUrgent
+            SessionState.LoggedOut -> "未登入" to MaterialTheme.colorScheme.outline
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {}
+            ) {
+                Text(
+                    text = studentId?.takeIf { it.isNotBlank() }?.let { "學號：$it" }
+                        ?: "尚未登入學生帳號",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    color = badgeColor.copy(alpha = 0.14f),
+                    shape = SettingsBadgeShape
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            if (isAuthenticated) {
+                OutlinedButton(onClick = onOpenLogout) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("登出")
+                }
+            } else {
+                Button(onClick = onOpenLogin) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Login,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (sessionState is SessionState.ReauthRequired) "重新登入" else "登入"
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+        SettingsSwitchRow(
+            title = "自動重新登入",
+            subtitle = "Session 過期時自動透過本機加密憑證靜默續期",
+            checked = autoReloginEnabled,
+            onCheckedChange = onAutoReloginChange
+        )
+    }
+}
+
+@Composable
+private fun NotificationHeaderSegment(
+    hasNotificationPermission: Boolean,
+    permanentlyDeniedNotif: Boolean,
+    onRequestOrOpenNotificationSettings: () -> Unit
+) {
+    SettingsCardSegment(position = CardSegmentPosition.TOP) {
+        SettingsSectionHeader(
+            title = "通知與背景同步",
+            icon = Icons.Default.Notifications,
+            bottomPadding = if (hasNotificationPermission) 4.dp else 12.dp
+        )
+        MotionExpandable(visible = !hasNotificationPermission) {
+            Surface(
+                color = StatusWarning.copy(alpha = 0.14f),
+                shape = SettingsBannerShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.semantics(mergeDescendants = true) {}
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsOff,
+                            contentDescription = null,
+                            tint = StatusWarning,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .padding(top = 2.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "尚未開啟系統通知權限",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "課前提醒、作業截止預警與課程公告將無法推送，請授權以接收重要提醒。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            onClick = onRequestOrOpenNotificationSettings,
+                            shape = SettingsButtonShape
+                        ) {
+                            Text(
+                                text = if (permanentlyDeniedNotif) "前往系統設定" else "開啟通知權限"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClassReminderSegment(
+    classReminderEnabled: Boolean,
+    classReminderLeadMinutes: Int,
+    consecutiveClassesFirstOnly: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onLeadMinutesChange: (Int) -> Unit,
+    onConsecutiveFirstOnlyChange: (Boolean) -> Unit,
+    onOpenChannelSettings: () -> Unit
+) {
+    SettingsCardSegment(position = CardSegmentPosition.MIDDLE) {
+        NotificationChannelSwitchRow(
+            title = "課前提醒通知",
+            subtitle = "上課前依設定時間提醒教室與教師",
+            checked = classReminderEnabled,
+            onCheckedChange = onEnabledChange,
+            onOpenChannelSettings = onOpenChannelSettings
+        )
+
+        MotionExpandable(visible = classReminderEnabled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "課前提前時間",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LEAD_MINUTE_OPTIONS.forEach { minutes ->
+                        SettingsOptionChip(
+                            label = "$minutes 分鐘",
+                            selected = classReminderLeadMinutes == minutes,
+                            onClick = { onLeadMinutesChange(minutes) }
+                        )
+                    }
+                }
+                SettingsSwitchRow(
+                    title = "連堂課僅提醒第一節",
+                    subtitle = "同一課程連續節次僅在第一節開始前響鈴",
+                    checked = consecutiveClassesFirstOnly,
+                    onCheckedChange = onConsecutiveFirstOnlyChange
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExactAlarmSegment(
+    canScheduleExactAlarms: Boolean,
+    onOpenExactAlarmSettings: () -> Unit
+) {
+    SettingsCardSegment(position = CardSegmentPosition.MIDDLE) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(bottom = 12.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {}
             ) {
                 Icon(
-                    imageVector = icon,
+                    imageVector = Icons.Default.Alarm,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+                    tint = if (canScheduleExactAlarms) StatusSuccess else StatusWarning,
+                    modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "準時鬧鐘權限",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (canScheduleExactAlarms) {
+                            "已授權（可準時觸發課前提醒）"
+                        } else {
+                            "未授權（目前僅使用系統彈性排程）"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (canScheduleExactAlarms) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            StatusWarning
+                        }
+                    )
+                }
+            }
+            if (!canScheduleExactAlarms) {
+                TextButton(onClick = onOpenExactAlarmSettings) {
+                    Text("前往授權")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TaskAlertSegment(
+    taskAlertEnabled: Boolean,
+    taskAlertMilestonesHours: ImmutableSet<Int>,
+    onEnabledChange: (Boolean) -> Unit,
+    onToggleMilestone: (Int) -> Unit,
+    onOpenChannelSettings: () -> Unit
+) {
+    SettingsCardSegment(
+        position = CardSegmentPosition.MIDDLE,
+        showTopDivider = true
+    ) {
+        NotificationChannelSwitchRow(
+            title = "作業與測驗截止預警",
+            subtitle = "截止前自動推送倒數提醒",
+            checked = taskAlertEnabled,
+            onCheckedChange = onEnabledChange,
+            onOpenChannelSettings = onOpenChannelSettings
+        )
+
+        MotionExpandable(visible = taskAlertEnabled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = "作業預警門檻（可複選）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TASK_MILESTONE_OPTIONS.forEach { (hours, label) ->
+                        SettingsOptionChip(
+                            label = label,
+                            selected = taskAlertMilestonesHours.contains(hours),
+                            onClick = { onToggleMilestone(hours) },
+                            multiSelect = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnnouncementAlertSegment(
+    announcementAlertEnabled: Boolean,
+    bundleAnnouncements: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onBundleChange: (Boolean) -> Unit,
+    onOpenChannelSettings: () -> Unit
+) {
+    SettingsCardSegment(
+        position = CardSegmentPosition.MIDDLE,
+        showTopDivider = true
+    ) {
+        NotificationChannelSwitchRow(
+            title = "課程公告更新通知",
+            subtitle = "背景同步發現新公告時推送提醒",
+            checked = announcementAlertEnabled,
+            onCheckedChange = onEnabledChange,
+            onOpenChannelSettings = onOpenChannelSettings
+        )
+
+        MotionExpandable(visible = announcementAlertEnabled) {
+            Column(modifier = Modifier.padding(top = 4.dp)) {
+                SettingsSwitchRow(
+                    title = "多則公告合併摘要",
+                    subtitle = "一次有多則新公告時合併為單一摘要通知",
+                    checked = bundleAnnouncements,
+                    onCheckedChange = onBundleChange
                 )
             }
-            content()
         }
+    }
+}
+
+@Composable
+private fun AuthAlertSegment(
+    authAlertEnabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onOpenChannelSettings: () -> Unit
+) {
+    SettingsCardSegment(
+        position = CardSegmentPosition.MIDDLE,
+        showTopDivider = true
+    ) {
+        NotificationChannelSwitchRow(
+            title = "登入失效提醒",
+            subtitle = "學園 Session 無法自動續期時通知您",
+            checked = authAlertEnabled,
+            onCheckedChange = onEnabledChange,
+            onOpenChannelSettings = onOpenChannelSettings
+        )
+    }
+}
+
+@Composable
+private fun QuietHoursSegment(
+    quietHoursEnabled: Boolean,
+    quietStartHour: Int,
+    quietStartMinute: Int,
+    quietEndHour: Int,
+    quietEndMinute: Int,
+    onEnabledChange: (Boolean) -> Unit,
+    onOpenStartPicker: () -> Unit,
+    onOpenEndPicker: () -> Unit
+) {
+    SettingsCardSegment(
+        position = CardSegmentPosition.MIDDLE,
+        showTopDivider = true
+    ) {
+        SettingsSwitchRow(
+            title = "勿擾時段",
+            subtitle = "在指定時段內暫停推送一般提醒通知",
+            checked = quietHoursEnabled,
+            onCheckedChange = onEnabledChange
+        )
+
+        MotionExpandable(visible = quietHoursEnabled) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenStartPicker,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "開始 ${formatTime(quietStartHour, quietStartMinute)}",
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenEndPicker,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Schedule,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "結束 ${formatTime(quietEndHour, quietEndMinute)}",
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SyncSettingsSegment(
+    syncIntervalHours: Int,
+    syncWifiOnly: Boolean,
+    onSyncIntervalChange: (Int) -> Unit,
+    onSyncWifiOnlyChange: (Boolean) -> Unit
+) {
+    SettingsCardSegment(
+        position = CardSegmentPosition.BOTTOM,
+        showTopDivider = true
+    ) {
+        Text(
+            text = "背景同步頻率",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SYNC_INTERVAL_OPTIONS.forEach { (hours, label) ->
+                SettingsOptionChip(
+                    label = label,
+                    selected = syncIntervalHours == hours,
+                    onClick = { onSyncIntervalChange(hours) }
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsSwitchRow(
+            title = "僅在 Wi-Fi 下同步",
+            subtitle = "避免在行動數據下執行背景資料更新",
+            checked = syncWifiOnly,
+            onCheckedChange = onSyncWifiOnlyChange
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppearanceSectionCard(
+    themeMode: ThemeMode,
+    reducedMotion: Boolean,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onReducedMotionChange: (Boolean) -> Unit
+) {
+    SettingsCardSegment(position = CardSegmentPosition.SINGLE) {
+        SettingsSectionHeader(
+            title = "外觀與動態",
+            icon = Icons.Default.Palette
+        )
+        Text(
+            text = "主題模式",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            THEME_OPTIONS.forEachIndexed { index, (mode, label) ->
+                SegmentedButton(
+                    selected = themeMode == mode,
+                    onClick = { onThemeModeChange(mode) },
+                    shape = SegmentedButtonDefaults.itemShape(
+                        index = index,
+                        count = THEME_OPTIONS.size
+                    )
+                ) {
+                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        SettingsSwitchRow(
+            title = "減少動態效果",
+            subtitle = "降低頁面轉場、骨架屏閃光與圖示旋轉動畫",
+            checked = reducedMotion,
+            onCheckedChange = onReducedMotionChange
+        )
+    }
+}
+
+@Composable
+private fun PassTokenHeaderSegment(
+    tokenStatusText: String
+) {
+    SettingsCardSegment(position = CardSegmentPosition.TOP) {
+        SettingsSectionHeader(
+            title = "NttuEPass 數位證件",
+            icon = Icons.Default.Key
+        )
+        Text(
+            text = "目前狀態：$tokenStatusText",
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "未填寫時系統會自動使用 128 個 '0' 作為佔位符。不足 128 位將自動補 '0'，超出則自動截斷。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun PassTokenInputSegment(
+    tokenInput: String,
+    onTokenInputChange: (String) -> Unit,
+    onClearToken: () -> Unit,
+    onSaveToken: () -> Unit
+) {
+    SettingsCardSegment(position = CardSegmentPosition.BOTTOM) {
+        OutlinedTextField(
+            value = tokenInput,
+            onValueChange = onTokenInputChange,
+            label = { Text("128-bit 專屬 Token") },
+            placeholder = { Text("留空使用預設佔位符") },
+            modifier = Modifier.fillMaxWidth(),
+            supportingText = {
+                Text(
+                    text = "長度：${tokenInput.trim().length} / 128",
+                    fontFamily = FontFamily.Monospace
+                )
+            },
+            maxLines = 3
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            OutlinedButton(onClick = onClearToken) {
+                Text("清除並還原")
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(onClick = onSaveToken) {
+                Text("儲存 Token")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSectionCard(
+    displayVersionName: String,
+    displayVersionCode: Long,
+    onNavigateToDonation: () -> Unit,
+    onShowPrivacyDialog: () -> Unit,
+    onShowAboutDialog: () -> Unit
+) {
+    SettingsCardSegment(position = CardSegmentPosition.SINGLE) {
+        SettingsSectionHeader(
+            title = "支持與關於",
+            icon = Icons.Default.Info
+        )
+        SettingsNavigationRow(
+            icon = Icons.Default.Favorite,
+            title = "贊助支持 NttuEclass",
+            subtitle = "查看贊助成就徽章或請作者喝杯咖啡",
+            onClick = onNavigateToDonation
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingsNavigationRow(
+            icon = Icons.Default.PrivacyTip,
+            title = "隱私權政策",
+            subtitle = "完全本地化、無廣告追蹤與 Keystore 加密保護",
+            onClick = onShowPrivacyDialog
+        )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        SettingsNavigationRow(
+            icon = Icons.Default.Info,
+            title = "關於與版本資訊",
+            subtitle = "版本 $displayVersionName (Build $displayVersionCode)",
+            onClick = onShowAboutDialog
+        )
+    }
+}
+
+@Composable
+private fun SettingsCardSegment(
+    position: CardSegmentPosition,
+    showTopDivider: Boolean = false,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val topPad = when (position) {
+        CardSegmentPosition.SINGLE, CardSegmentPosition.TOP -> 16.dp
+        CardSegmentPosition.MIDDLE, CardSegmentPosition.BOTTOM -> 8.dp
+    }
+    val bottomPad = when (position) {
+        CardSegmentPosition.SINGLE, CardSegmentPosition.BOTTOM -> 16.dp
+        CardSegmentPosition.TOP, CardSegmentPosition.MIDDLE -> 8.dp
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawWithCache {
+                val strokePx = 1.dp.toPx()
+                val half = strokePx / 2f
+                val cornerRadiusPx = 16.dp.toPx()
+                val stroke = Stroke(width = strokePx)
+                val safeRadius = minOf(
+                    cornerRadiusPx,
+                    (size.width - strokePx).coerceAtLeast(0f) / 2f,
+                    (size.height - half).coerceAtLeast(0f)
+                )
+
+                val bgPath = when (position) {
+                    CardSegmentPosition.TOP -> Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width,
+                                bottom = size.height,
+                                topLeftCornerRadius = CornerRadius(cornerRadiusPx),
+                                topRightCornerRadius = CornerRadius(cornerRadiusPx),
+                                bottomRightCornerRadius = CornerRadius.Zero,
+                                bottomLeftCornerRadius = CornerRadius.Zero
+                            )
+                        )
+                    }
+                    CardSegmentPosition.BOTTOM -> Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width,
+                                bottom = size.height,
+                                topLeftCornerRadius = CornerRadius.Zero,
+                                topRightCornerRadius = CornerRadius.Zero,
+                                bottomRightCornerRadius = CornerRadius(cornerRadiusPx),
+                                bottomLeftCornerRadius = CornerRadius(cornerRadiusPx)
+                            )
+                        )
+                    }
+                    else -> null
+                }
+
+                val borderPath = when (position) {
+                    CardSegmentPosition.TOP -> Path().apply {
+                        moveTo(half, size.height)
+                        lineTo(half, half + safeRadius)
+                        arcTo(
+                            rect = Rect(half, half, half + safeRadius * 2f, half + safeRadius * 2f),
+                            startAngleDegrees = 180f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(size.width - half - safeRadius, half)
+                        arcTo(
+                            rect = Rect(
+                                size.width - half - safeRadius * 2f,
+                                half,
+                                size.width - half,
+                                half + safeRadius * 2f
+                            ),
+                            startAngleDegrees = 270f,
+                            sweepAngleDegrees = 90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(size.width - half, size.height)
+                    }
+                    CardSegmentPosition.BOTTOM -> Path().apply {
+                        moveTo(half, 0f)
+                        lineTo(half, size.height - half - safeRadius)
+                        arcTo(
+                            rect = Rect(
+                                half,
+                                size.height - half - safeRadius * 2f,
+                                half + safeRadius * 2f,
+                                size.height - half
+                            ),
+                            startAngleDegrees = 180f,
+                            sweepAngleDegrees = -90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(size.width - half - safeRadius, size.height - half)
+                        arcTo(
+                            rect = Rect(
+                                size.width - half - safeRadius * 2f,
+                                size.height - half - safeRadius * 2f,
+                                size.width - half,
+                                size.height - half
+                            ),
+                            startAngleDegrees = 90f,
+                            sweepAngleDegrees = -90f,
+                            forceMoveTo = false
+                        )
+                        lineTo(size.width - half, 0f)
+                    }
+                    else -> null
+                }
+
+                onDrawBehind {
+                    when (position) {
+                        CardSegmentPosition.SINGLE -> {
+                            drawRoundRect(
+                                color = surfaceColor,
+                                cornerRadius = CornerRadius(cornerRadiusPx)
+                            )
+                            drawRoundRect(
+                                color = borderColor,
+                                topLeft = Offset(half, half),
+                                size = Size(
+                                    width = (size.width - strokePx).coerceAtLeast(0f),
+                                    height = (size.height - strokePx).coerceAtLeast(0f)
+                                ),
+                                cornerRadius = CornerRadius((cornerRadiusPx - half).coerceAtLeast(0f)),
+                                style = stroke
+                            )
+                        }
+                        CardSegmentPosition.MIDDLE -> {
+                            drawRect(color = surfaceColor)
+                            drawLine(
+                                color = borderColor,
+                                start = Offset(half, 0f),
+                                end = Offset(half, size.height),
+                                strokeWidth = strokePx
+                            )
+                            drawLine(
+                                color = borderColor,
+                                start = Offset(size.width - half, 0f),
+                                end = Offset(size.width - half, size.height),
+                                strokeWidth = strokePx
+                            )
+                        }
+                        CardSegmentPosition.TOP, CardSegmentPosition.BOTTOM -> {
+                            if (bgPath != null) {
+                                drawPath(path = bgPath, color = surfaceColor)
+                            }
+                            if (borderPath != null) {
+                                drawPath(path = borderPath, color = borderColor, style = stroke)
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
+        if (showTopDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = topPad, bottom = bottomPad),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    title: String,
+    icon: ImageVector,
+    bottomPadding: androidx.compose.ui.unit.Dp = 12.dp
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(bottom = bottomPadding)
+            .semantics(mergeDescendants = true) { heading() }
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun SettingsOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    multiSelect: Boolean = false
+) {
+    val containerColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        Color.Transparent
+    }
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Box(
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .clip(SettingsButtonShape)
+            .background(containerColor)
+            .border(width = 1.dp, color = borderColor, shape = SettingsButtonShape)
+            .selectable(
+                selected = selected,
+                role = if (multiSelect) Role.Checkbox else Role.RadioButton,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            maxLines = 1
+        )
     }
 }
 
@@ -956,7 +1518,11 @@ private fun SettingsSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -974,7 +1540,7 @@ private fun SettingsSwitchRow(
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -995,6 +1561,7 @@ private fun NotificationChannelSwitchRow(
         Column(
             modifier = Modifier
                 .weight(1f)
+                .semantics(mergeDescendants = true) {}
                 .clickable { onCheckedChange(!checked) }
         ) {
             Text(
@@ -1031,7 +1598,7 @@ private fun SettingsNavigationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

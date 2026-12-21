@@ -3,7 +3,10 @@ package tw.edu.irika.nttueclass.presentation.timetable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.ImmutableMap
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,22 +81,48 @@ class TimetableViewModel @Inject constructor(
         )
     }
 
-    val uiState: StateFlow<TimetableUiState> = combine(
-        timetableRepository.getTimetableStream(),
-        courseRepository.getCoursesStream(),
-        controlStateFlow
-    ) { rawSlots, courses, controls ->
-        val today = currentDayOfWeek
-        val coursesById = courses.associateBy { it.id }
+    private data class ResolvedTimetableData(
+        val resolvedSlots: ImmutableList<TimetableSlot>,
+        val courses: List<Course>,
+        val coursesById: Map<String, Course>,
+        val hasWeekendSlots: Boolean,
+        val weekSlotsByDay: ImmutableMap<Int, ImmutableMap<Int, TimetableSlot>>
+    )
 
+    private val resolvedDataFlow = combine(
+        timetableRepository.getTimetableStream(),
+        courseRepository.getCoursesStream()
+    ) { rawSlots, courses ->
+        val coursesById = courses.associateBy { it.id }
         val resolvedSlots = rawSlots.map { slot ->
             val instructor = resolveInstructor(slot, courses, coursesById)
             if (instructor != slot.instructor) slot.copy(instructor = instructor) else slot
         }.toImmutableList()
 
         val hasWeekendSlots = resolvedSlots.any { it.dayOfWeek in 6..7 }
+        val weekSlotsByDay: ImmutableMap<Int, ImmutableMap<Int, TimetableSlot>> = resolvedSlots
+            .groupBy { it.dayOfWeek }
+            .mapValues { (_, list) ->
+                list.sortedBy { it.periodNumber }.associateBy { it.periodNumber }.toImmutableMap()
+            }
+            .toImmutableMap()
+
+        ResolvedTimetableData(
+            resolvedSlots = resolvedSlots,
+            courses = courses,
+            coursesById = coursesById,
+            hasWeekendSlots = hasWeekendSlots,
+            weekSlotsByDay = weekSlotsByDay
+        )
+    }.flowOn(dispatchers.default)
+
+    val uiState: StateFlow<TimetableUiState> = combine(
+        resolvedDataFlow,
+        controlStateFlow
+    ) { data, controls ->
+        val today = currentDayOfWeek
         val showWeekend = controls.showWeekendOverride
-            ?: (hasWeekendSlots || today in 6..7 || controls.selectedDay in 6..7)
+            ?: (data.hasWeekendSlots || today in 6..7 || controls.selectedDay in 6..7)
         lastEffectiveShowWeekend = showWeekend
 
         val visibleDays = if (showWeekend) {
@@ -108,28 +137,21 @@ class TimetableViewModel @Inject constructor(
             controls.selectedDay.coerceIn(1, 7)
         }
 
-        val daySlots = resolvedSlots
-            .filter { it.dayOfWeek == effectiveSelectedDay }
-            .sortedBy { it.periodNumber }
-            .toImmutableList()
+        val daySlotsByPeriod = data.weekSlotsByDay[effectiveSelectedDay] ?: persistentMapOf()
+        val daySlots = if (daySlotsByPeriod.isEmpty()) {
+            persistentListOf()
+        } else {
+            daySlotsByPeriod.values.toImmutableList()
+        }
 
-        val daySlotsByPeriod = daySlots
-            .associateBy { it.periodNumber }
-            .toImmutableMap()
-
-        val weekSlotsByDay: ImmutableMap<Int, ImmutableMap<Int, TimetableSlot>> = resolvedSlots
-            .groupBy { it.dayOfWeek }
-            .mapValues { (_, list) -> list.associateBy { it.periodNumber }.toImmutableMap() }
-            .toImmutableMap()
-
-        val todaySlotsByPeriod = weekSlotsByDay[today].orEmpty()
+        val todaySlotsByPeriod = data.weekSlotsByDay[today].orEmpty()
         val (activePeriodNumber, nextPeriodNumber) = computePeriodHighlight(
             now = nowTimeProvider(),
             todaySlotPeriods = todaySlotsByPeriod.keys
         )
 
         val resolvedDetailSlot = controls.selectedSlotForDetail?.let { slot ->
-            val instructor = resolveInstructor(slot, courses, coursesById)
+            val instructor = resolveInstructor(slot, data.courses, data.coursesById)
             if (instructor != slot.instructor) slot.copy(instructor = instructor) else slot
         }
 
@@ -140,7 +162,7 @@ class TimetableViewModel @Inject constructor(
 
         val resolvedDialogState = when (val dialog = controls.slotDialogState) {
             is SlotDialogState.Edit -> {
-                val instructor = resolveInstructor(dialog.slot, courses, coursesById)
+                val instructor = resolveInstructor(dialog.slot, data.courses, data.coursesById)
                 if (instructor != dialog.slot.instructor) {
                     SlotDialogState.Edit(dialog.slot.copy(instructor = instructor))
                 } else {
@@ -151,12 +173,12 @@ class TimetableViewModel @Inject constructor(
         }
 
         TimetableUiState.Success(
-            slots = resolvedSlots,
+            slots = data.resolvedSlots,
             daySlots = daySlots,
             daySlotsByPeriod = daySlotsByPeriod,
-            weekSlotsByDay = weekSlotsByDay,
+            weekSlotsByDay = data.weekSlotsByDay,
             visibleDays = visibleDays,
-            hasWeekendSlots = hasWeekendSlots,
+            hasWeekendSlots = data.hasWeekendSlots,
             showWeekend = showWeekend,
             selectedDay = effectiveSelectedDay,
             isWeekView = controls.isWeekView,

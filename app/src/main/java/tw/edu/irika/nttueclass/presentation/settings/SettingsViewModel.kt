@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.data.local.preferences.AppPreferences
@@ -68,8 +70,12 @@ class SettingsViewModel(
         onSyncScheduleChanged = { syncWorkScheduler.syncScheduleFromPrefs() }
     )
 
-    private val _tokenInput = MutableStateFlow(storage.getSpecialToken().orEmpty())
-    private val _savedToken = MutableStateFlow(storage.getSpecialToken().orEmpty())
+    private val initialToken = storage.getSpecialToken().orEmpty()
+    private val initialTokenStatus = NttuCryptoManager.maskToken(
+        NttuCryptoManager.normalizeToken(initialToken)
+    )
+    private val _tokenInput = MutableStateFlow(initialToken)
+    private val _savedToken = MutableStateFlow(initialToken)
     private val _exactAlarmGranted = MutableStateFlow(checkExactAlarmPermission())
     private val _notificationPermissionGranted = MutableStateFlow(checkNotificationPermission())
 
@@ -81,13 +87,17 @@ class SettingsViewModel(
         _notificationPermissionGranted
     ) { exactGranted, notifGranted -> exactGranted to notifGranted }
 
+    private val savedTokenStatusFlow = _savedToken
+        .map { NttuCryptoManager.maskToken(NttuCryptoManager.normalizeToken(it)) }
+        .distinctUntilChanged()
+
     val uiState: StateFlow<SettingsUiState> = combine(
         prefsRepository.preferencesFlow,
         authSessionManager.sessionState,
         _tokenInput,
-        _savedToken,
+        savedTokenStatusFlow,
         permissionStateFlow
-    ) { prefs: AppPreferences, session: SessionState, tokenIn: String, savedTok: String, permissions: Pair<Boolean, Boolean> ->
+    ) { prefs: AppPreferences, session: SessionState, tokenIn: String, tokenStatusText: String, permissions: Pair<Boolean, Boolean> ->
         val (exactGranted, notifGranted) = permissions
         val notif = prefs.notifications
         val studentId = when (session) {
@@ -121,9 +131,7 @@ class SettingsViewModel(
             themeMode = prefs.themeMode,
             reducedMotion = prefs.reducedMotion,
             tokenInput = tokenIn,
-            tokenStatusText = NttuCryptoManager.maskToken(
-                NttuCryptoManager.normalizeToken(savedTok)
-            )
+            tokenStatusText = tokenStatusText
         )
     }.flowOn(dispatchers.default)
         .stateIn(
@@ -131,10 +139,8 @@ class SettingsViewModel(
             started = SharingStarted.WhileSubscribed(5_000L),
             initialValue = SettingsUiState(
                 sessionState = authSessionManager.sessionState.value,
-                tokenInput = _tokenInput.value,
-                tokenStatusText = NttuCryptoManager.maskToken(
-                    NttuCryptoManager.normalizeToken(_savedToken.value)
-                ),
+                tokenInput = initialToken,
+                tokenStatusText = initialTokenStatus,
                 hasNotificationPermission = _notificationPermissionGranted.value,
                 canScheduleExactAlarms = _exactAlarmGranted.value
             )
@@ -266,16 +272,20 @@ class SettingsViewModel(
 
     fun saveToken() {
         val trimmed = _tokenInput.value.trim()
-        storage.saveSpecialToken(trimmed)
         _savedToken.value = trimmed
         _tokenInput.value = trimmed
         _events.tryEmit("已儲存 128-bit 專屬 Token")
+        viewModelScope.launch(dispatchers.io) {
+            storage.saveSpecialToken(trimmed)
+        }
     }
 
     fun clearToken() {
-        storage.saveSpecialToken("")
         _savedToken.value = ""
         _tokenInput.value = ""
         _events.tryEmit("已清除 Token 並還原預設佔位符")
+        viewModelScope.launch(dispatchers.io) {
+            storage.saveSpecialToken("")
+        }
     }
 }

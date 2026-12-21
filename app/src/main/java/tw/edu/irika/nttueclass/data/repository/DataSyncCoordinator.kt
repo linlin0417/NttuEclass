@@ -135,41 +135,36 @@ class DataSyncCoordinator private constructor(
         var timetableSuccess = false
 
         try {
-            // 1. 課表
-            try {
-                if (timetableRepository.syncTimetable()) {
-                    timetableSuccess = true
-                    succeeded.add(LABEL_TIMETABLE)
-                } else {
-                    failed[LABEL_TIMETABLE] = "未取得${LABEL_TIMETABLE}資料"
+            // 1 & 2. 並行同步課表與課程以充分利用多核心與降低網路往返等待時間
+            val (timetableOutcome, courseOutcome) = coroutineScope {
+                val timetableJob = async {
+                    runModule(LABEL_TIMETABLE) { timetableRepository.syncTimetable() }
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: SessionExpiredException) {
-                authError = e
-                failed[LABEL_TIMETABLE] = e.message ?: "登入已逾期"
-            } catch (e: Exception) {
-                failed[LABEL_TIMETABLE] = e.message ?: "${LABEL_TIMETABLE}同步失敗"
+                val courseJob = async {
+                    runModule(LABEL_COURSES) { courseRepository.syncCourses() }
+                }
+                Pair(timetableJob.await(), courseJob.await())
             }
 
-            // 2. 課程（若前述尚未觸發 authError，或讓後續視情況略過）
-            if (authError == null) {
-                try {
-                    if (courseRepository.syncCourses()) {
-                        succeeded.add(LABEL_COURSES)
-                    } else {
-                        failed[LABEL_COURSES] = "未取得${LABEL_COURSES}資料"
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (e: SessionExpiredException) {
-                    authError = e
-                    failed[LABEL_COURSES] = e.message ?: "登入已逾期"
-                } catch (e: Exception) {
-                    failed[LABEL_COURSES] = e.message ?: "${LABEL_COURSES}同步失敗"
+            when (timetableOutcome) {
+                ModuleOutcome.Success -> {
+                    timetableSuccess = true
+                    succeeded.add(LABEL_TIMETABLE)
                 }
-            } else {
-                failed[LABEL_COURSES] = authError.message ?: "登入已逾期"
+                is ModuleOutcome.AuthFailure -> {
+                    authError = timetableOutcome.error
+                    failed[LABEL_TIMETABLE] = timetableOutcome.error.message ?: "登入已逾期"
+                }
+                is ModuleOutcome.Failure -> failed[LABEL_TIMETABLE] = timetableOutcome.reason
+            }
+
+            when (courseOutcome) {
+                ModuleOutcome.Success -> succeeded.add(LABEL_COURSES)
+                is ModuleOutcome.AuthFailure -> {
+                    if (authError == null) authError = courseOutcome.error
+                    failed[LABEL_COURSES] = courseOutcome.error.message ?: "登入已逾期"
+                }
+                is ModuleOutcome.Failure -> failed[LABEL_COURSES] = courseOutcome.reason
             }
 
             // 3. 課表與課程雙向互補

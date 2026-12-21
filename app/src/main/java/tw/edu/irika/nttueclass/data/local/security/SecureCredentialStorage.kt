@@ -13,7 +13,8 @@ import java.security.KeyStore
 import javax.crypto.AEADBadTagException
 
 open class SecureCredentialStorage {
-    private val prefs: SharedPreferences
+    private val prefsProvider: () -> SharedPreferences
+    private val prefs: SharedPreferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { prefsProvider() }
     private val cacheLock = Any()
 
     // In-memory volatile caches so UI / Flow collectors never block on Main thread for AES-GCM decryption
@@ -42,11 +43,12 @@ open class SecureCredentialStorage {
     private var cachedLastSyncTimestamp: Long? = null
 
     constructor(context: Context) {
-        this.prefs = createEncryptedPrefsWithRecovery(context.applicationContext)
+        val appContext = context.applicationContext
+        this.prefsProvider = { createEncryptedPrefsWithRecovery(appContext) }
     }
 
     constructor(prefs: SharedPreferences) {
-        this.prefs = prefs
+        this.prefsProvider = { prefs }
         cachedLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false)
     }
 

@@ -3,6 +3,7 @@ package tw.edu.irika.nttueclass.presentation.dashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +61,16 @@ class DashboardViewModel @Inject constructor(
         val announcements: List<Announcement>
     )
 
+    private data class PreparedDashboardData(
+        val timetableSlots: List<TimetableSlot>,
+        val courses: List<Course>,
+        val coursesById: Map<String, Course>,
+        val isScheduleEmpty: Boolean,
+        val hasTasks: Boolean,
+        val urgentTask: DashboardTaskSummary?,
+        val latestNotices: ImmutableList<DashboardNoticeSummary>
+    )
+
     private val rawDataFlow = combine(
         timetableRepository.getTimetableStream(),
         courseRepository.getCoursesStream(),
@@ -69,14 +80,52 @@ class DashboardViewModel @Inject constructor(
         DashboardRawData(slots, courses, tasks, announcements)
     }
 
-    val uiState: StateFlow<DashboardUiState> = combine(
+    private val preparedDataFlow = combine(
         rawDataFlow,
+        flow { emit(Unit) }
+    ) { rawData, _ ->
+        val coursesById = rawData.courses.associateBy { it.id }
+        val urgentTask = computeUrgentTask(rawData.tasks)?.let { task ->
+            DashboardTaskSummary(
+                id = task.id,
+                courseName = task.courseName,
+                title = task.title,
+                dueDateTime = task.dueDateTime,
+                remainingHours = task.remainingHours,
+                status = task.status,
+                statusLabel = formatTaskStatusLabel(task)
+            )
+        }
+        val latestNotices = rawData.announcements
+            .take(2)
+            .map { notice ->
+                DashboardNoticeSummary(
+                    id = notice.id,
+                    courseName = notice.courseName,
+                    title = notice.title,
+                    date = notice.date
+                )
+            }.toImmutableList()
+
+        PreparedDashboardData(
+            timetableSlots = rawData.timetableSlots,
+            courses = rawData.courses,
+            coursesById = coursesById,
+            isScheduleEmpty = rawData.timetableSlots.isEmpty(),
+            hasTasks = rawData.tasks.isNotEmpty(),
+            urgentTask = urgentTask,
+            latestNotices = latestNotices
+        )
+    }.flowOn(dispatchers.default)
+
+    val uiState: StateFlow<DashboardUiState> = combine(
+        preparedDataFlow,
         authSessionManager.sessionState,
         tickerFlow,
         _isSyncing
-    ) { rawData, sessionState, currentLocalTime, syncing ->
+    ) { prepared, sessionState, currentLocalTime, syncing ->
         computeSuccessState(
-            rawData = rawData,
+            prepared = prepared,
             sessionState = sessionState,
             currentLocalTime = currentLocalTime,
             isSyncing = syncing
@@ -91,7 +140,7 @@ class DashboardViewModel @Inject constructor(
         )
 
     private fun computeSuccessState(
-        rawData: DashboardRawData,
+        prepared: PreparedDashboardData,
         sessionState: SessionState,
         currentLocalTime: LocalTime,
         isSyncing: Boolean
@@ -102,20 +151,17 @@ class DashboardViewModel @Inject constructor(
         val semesterDisplay = AcademicTermHelper.getCurrentSemesterDisplay(now)
         val dateSubtitle = "$semesterDisplay · 今日$weekdayStr · ${now.monthValue}月${now.dayOfMonth}日"
 
-        val coursesById = rawData.courses.associateBy { it.id }
-
-        val todaySlots = rawData.timetableSlots
+        val todaySlots = prepared.timetableSlots
             .filter { it.dayOfWeek == todayWeekday }
             .sortedBy { it.periodNumber }
 
         val todayClasses = todaySlots.map { slot ->
-            toClassCard(slot, rawData.courses, coursesById)
+            toClassCard(slot, prepared.courses, prepared.coursesById)
         }.toImmutableList()
 
         val nextClass = todaySlots.firstOrNull { slot ->
-            val period = StandardPeriods.getByPeriodNumber(slot.periodNumber)
-            if (period != null) {
-                val endTime = parseEndTime(period.endTime)
+            val endTime = periodEndTimes[slot.periodNumber]
+            if (endTime != null) {
                 currentLocalTime.isBefore(endTime)
             } else {
                 true
@@ -123,31 +169,8 @@ class DashboardViewModel @Inject constructor(
         }?.let { slot ->
             todayClasses.firstOrNull {
                 it.dayOfWeek == slot.dayOfWeek && it.periodNumber == slot.periodNumber
-            } ?: toClassCard(slot, rawData.courses, coursesById)
+            } ?: toClassCard(slot, prepared.courses, prepared.coursesById)
         }
-
-        val urgentTask = computeUrgentTask(rawData.tasks)?.let { task ->
-            DashboardTaskSummary(
-                id = task.id,
-                courseName = task.courseName,
-                title = task.title,
-                dueDateTime = task.dueDateTime,
-                remainingHours = task.remainingHours,
-                status = task.status,
-                statusLabel = formatTaskStatusLabel(task)
-            )
-        }
-
-        val latestNotices = rawData.announcements
-            .take(2)
-            .map { notice ->
-                DashboardNoticeSummary(
-                    id = notice.id,
-                    courseName = notice.courseName,
-                    title = notice.title,
-                    date = notice.date
-                )
-            }.toImmutableList()
 
         val isLoggedIn = sessionState is SessionState.Authenticated ||
             sessionState is SessionState.Refreshing
@@ -173,10 +196,10 @@ class DashboardViewModel @Inject constructor(
             dateSubtitle = dateSubtitle,
             nextClass = nextClass,
             todayClasses = todayClasses,
-            isScheduleEmpty = rawData.timetableSlots.isEmpty(),
-            urgentTask = urgentTask,
-            hasTasks = rawData.tasks.isNotEmpty(),
-            latestNotices = latestNotices,
+            isScheduleEmpty = prepared.isScheduleEmpty,
+            urgentTask = prepared.urgentTask,
+            hasTasks = prepared.hasTasks,
+            latestNotices = prepared.latestNotices,
             isSyncing = isSyncing
         )
     }
@@ -210,13 +233,6 @@ class DashboardViewModel @Inject constructor(
         return courses.firstOrNull { c ->
             c.name.isNotBlank() && (c.name.contains(slot.courseName) || slot.courseName.contains(c.name))
         }?.instructor.orEmpty()
-    }
-
-    private fun parseEndTime(endTimeStr: String): LocalTime {
-        val parts = endTimeStr.split(":")
-        val endHour = (parts.getOrNull(0)?.toIntOrNull() ?: 23).coerceIn(0, 23)
-        val endMinute = (parts.getOrNull(1)?.toIntOrNull() ?: 59).coerceIn(0, 59)
-        return LocalTime.of(endHour, endMinute)
     }
 
     private fun computeUrgentTask(tasks: List<TaskItem>): TaskItem? {
@@ -264,5 +280,11 @@ class DashboardViewModel @Inject constructor(
 
     private companion object {
         val WEEKDAY_NAMES = listOf("週一", "週二", "週三", "週四", "週五", "週六", "週日")
+        val periodEndTimes: Map<Int, LocalTime> = StandardPeriods.allPeriods.associate { period ->
+            val parts = period.endTime.split(":")
+            val endHour = (parts.getOrNull(0)?.toIntOrNull() ?: 23).coerceIn(0, 23)
+            val endMinute = (parts.getOrNull(1)?.toIntOrNull() ?: 59).coerceIn(0, 59)
+            period.periodNumber to LocalTime.of(endHour, endMinute)
+        }
     }
 }

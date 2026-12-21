@@ -6,6 +6,8 @@ node_modules/
 index.html
 *.html
 screen_*.png
+Profiler_File/
+*.trace
 
 
 # IDE & Editor files

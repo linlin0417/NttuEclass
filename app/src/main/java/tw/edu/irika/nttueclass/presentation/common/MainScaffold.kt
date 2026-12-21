@@ -3,9 +3,14 @@ package tw.edu.irika.nttueclass.presentation.common
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,24 +28,32 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.launch
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.BuildConfig
 import tw.edu.irika.nttueclass.DeepLinkTarget
 import tw.edu.irika.nttueclass.data.local.preferences.ThemeMode
@@ -59,9 +72,12 @@ import tw.edu.irika.nttueclass.presentation.settings.SettingsScreen
 import tw.edu.irika.nttueclass.presentation.task.TaskScreen
 import tw.edu.irika.nttueclass.presentation.timetable.TimetableScreen
 import tw.edu.irika.nttueclass.ui.motion.LocalReducedMotion
+import tw.edu.irika.nttueclass.ui.motion.MotionTokens
 import tw.edu.irika.nttueclass.ui.motion.NavTransitions
 import tw.edu.irika.nttueclass.ui.motion.ProvideReducedMotion
 import tw.edu.irika.nttueclass.ui.theme.NttuEclassTheme
+
+private const val MAIN_TABS_ROUTE = "main_tabs"
 
 @Composable
 fun MainScaffold(
@@ -82,11 +98,10 @@ fun MainScaffold(
 
     var showLoginDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var selectedTabRoute by rememberSaveable { mutableStateOf(Screen.Dashboard.route) }
+    var coursesInitialTab by rememberSaveable { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    val uiPrefs = remember(context) {
-        context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
-    }
     val navController = rememberNavController()
 
     val showSnackbar: (String) -> Unit = remember(snackbarHostState, coroutineScope) {
@@ -100,17 +115,7 @@ fun MainScaffold(
         }
     }
 
-    val displayVersionCode = remember(context) {
-        try {
-            val pInfo = context.packageManager.getPackageInfo(
-                context.packageName,
-                PackageManager.PackageInfoFlags.of(0)
-            )
-            pInfo.longVersionCode
-        } catch (_: Exception) {
-            BuildConfig.VERSION_CODE.toLong()
-        }
-    }
+    val displayVersionCode = BuildConfig.VERSION_CODE.toLong()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -131,18 +136,23 @@ fun MainScaffold(
         }
     }
 
-    fun requestNotificationPermissionOnce() {
-        val hasPermission = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (hasPermission) return
-        val alreadyPrompted = uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
-        if (!alreadyPrompted) {
-            uiPrefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    val requestNotificationPermissionOnce: () -> Unit = remember(context, notificationPermissionLauncher) {
+        {
+            val hasPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) {
+                val uiPrefs = context.getSharedPreferences(PREFS_UI_FLAGS, Context.MODE_PRIVATE)
+                val alreadyPrompted = uiPrefs.getBoolean(KEY_NOTIF_PERMISSION_PROMPTED, false)
+                if (!alreadyPrompted) {
+                    uiPrefs.edit().putBoolean(KEY_NOTIF_PERMISSION_PROMPTED, true).apply()
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
         }
     }
+    val latestRequestNotifPermission by rememberUpdatedState(requestNotificationPermissionOnce)
 
     LaunchedEffect(Unit) {
         authViewModel.syncEvents.collect { event ->
@@ -179,28 +189,34 @@ fun MainScaffold(
         }
     }
 
-    val navigateToTopLevelTab: (String, Boolean) -> Unit = remember(navController) {
-        { route, restoreTabState ->
-            navController.navigate(route) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    saveState = true
-                }
-                launchSingleTop = true
-                restoreState = restoreTabState
+    val selectTopLevelTab: (String, Int?) -> Unit = remember(navController) {
+        { route, coursesTab ->
+            val normalizedRoute = when {
+                route == Screen.Timetable.route -> Screen.Timetable.route
+                route == Screen.Tasks.route -> Screen.Tasks.route
+                route.startsWith(Screen.Courses.route) -> Screen.Courses.route
+                else -> Screen.Dashboard.route
+            }
+            selectedTabRoute = normalizedRoute
+            if (coursesTab != null) {
+                coursesInitialTab = coursesTab
+            }
+            if (navController.currentDestination?.route != MAIN_TABS_ROUTE) {
+                navController.popBackStack(MAIN_TABS_ROUTE, inclusive = false)
             }
         }
     }
     val onNavigateBack: () -> Unit = remember(navController) {
         { navController.popBackStack() }
     }
-    val onNavigateToTimetable: () -> Unit = remember(navigateToTopLevelTab) {
-        { navigateToTopLevelTab(Screen.Timetable.route, true) }
+    val onNavigateToTimetable: () -> Unit = remember(selectTopLevelTab) {
+        { selectTopLevelTab(Screen.Timetable.route, null) }
     }
-    val onNavigateToTasks: () -> Unit = remember(navigateToTopLevelTab) {
-        { navigateToTopLevelTab(Screen.Tasks.route, true) }
+    val onNavigateToTasks: () -> Unit = remember(selectTopLevelTab) {
+        { selectTopLevelTab(Screen.Tasks.route, null) }
     }
-    val onNavigateToCourses: (Int) -> Unit = remember(navigateToTopLevelTab) {
-        { tab -> navigateToTopLevelTab(Screen.coursesRoute(tab), false) }
+    val onNavigateToCourses: (Int) -> Unit = remember(selectTopLevelTab) {
+        { tab -> selectTopLevelTab(Screen.Courses.route, tab) }
     }
     val onOpenPass: () -> Unit = remember(navController) {
         {
@@ -247,9 +263,11 @@ fun MainScaffold(
             authViewModel.logout()
         }
     }
-    val onLoginSuccess: (String) -> Unit = { _ ->
-        showLoginDialog = false
-        requestNotificationPermissionOnce()
+    val onLoginSuccess: (String) -> Unit = remember {
+        { _ ->
+            showLoginDialog = false
+            latestRequestNotifPermission()
+        }
     }
 
     // Handle notification deep links once NavHost is composed
@@ -270,16 +288,16 @@ fun MainScaffold(
                 }
             }
             route == NotificationHelper.ROUTE_TIMETABLE -> {
-                navigateToTopLevelTab(Screen.Timetable.route, true)
+                selectTopLevelTab(Screen.Timetable.route, null)
             }
             route == NotificationHelper.ROUTE_TASKS -> {
-                navigateToTopLevelTab(Screen.Tasks.route, true)
+                selectTopLevelTab(Screen.Tasks.route, null)
             }
             route == NotificationHelper.ROUTE_COURSES -> {
-                navigateToTopLevelTab(Screen.coursesRoute(tab), target.initialTab == null)
+                selectTopLevelTab(Screen.Courses.route, target.initialTab)
             }
             route == NotificationHelper.ROUTE_DASHBOARD -> {
-                navigateToTopLevelTab(Screen.Dashboard.route, true)
+                selectTopLevelTab(Screen.Dashboard.route, null)
             }
             !courseId.isNullOrBlank() -> {
                 navController.navigate(Screen.courseDetailRoute(courseId, tab)) {
@@ -308,6 +326,7 @@ fun MainScaffold(
                 topBar = {
                     MainTopChrome(
                         navController = navController,
+                        selectedTabRoute = selectedTabRoute,
                         authViewModel = authViewModel,
                         onOpenPass = onOpenPass,
                         onOpenSettings = onOpenSettings,
@@ -318,7 +337,8 @@ fun MainScaffold(
                 bottomBar = {
                     MainBottomChrome(
                         navController = navController,
-                        onNavigateToTopLevelTab = navigateToTopLevelTab
+                        selectedTabRoute = selectedTabRoute,
+                        onSelectTopLevelTab = selectTopLevelTab
                     )
                 },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -331,7 +351,10 @@ fun MainScaffold(
                     MainNavHost(
                         navController = navController,
                         authViewModel = authViewModel,
+                        selectedTabRoute = selectedTabRoute,
+                        coursesInitialTab = coursesInitialTab,
                         reducedMotion = reducedMotion,
+                        onSelectTopLevelTab = selectTopLevelTab,
                         onNavigateBack = onNavigateBack,
                         onNavigateToTimetable = onNavigateToTimetable,
                         onNavigateToTasks = onNavigateToTasks,
@@ -380,29 +403,29 @@ private fun SmartSyncEffect(
 @Composable
 private fun MainTopChrome(
     navController: NavHostController,
+    selectedTabRoute: String,
     authViewModel: AuthViewModel,
     onOpenPass: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenLogin: () -> Unit,
     triggerSync: () -> Unit
 ) {
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
-    if (!Screen.isTopLevelRoute(currentRoute)) return
+    val isOnMainTabsFlow = remember(navController) {
+        navController.currentBackStackEntryFlow
+            .map { it.destination.route == MAIN_TABS_ROUTE }
+            .distinctUntilChanged()
+    }
+    val isOnMainTabs by isOnMainTabsFlow.collectAsStateWithLifecycle(initialValue = true)
+    if (!isOnMainTabs) return
 
     val sessionState by authViewModel.sessionState.collectAsStateWithLifecycle()
     val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
     val isLoggedIn = sessionState is SessionState.Authenticated || sessionState is SessionState.Refreshing
-    val currentScreen = remember(currentRoute) {
-        when {
-            currentRoute == Screen.Dashboard.route -> Screen.Dashboard
-            currentRoute == Screen.Timetable.route -> Screen.Timetable
-            currentRoute?.startsWith(Screen.Courses.route) == true -> Screen.Courses
-            currentRoute == Screen.Tasks.route -> Screen.Tasks
-            currentRoute?.startsWith("course_detail") == true -> Screen.CourseDetail
-            currentRoute == Screen.Pass.route -> Screen.Pass
-            currentRoute == Screen.Settings.route -> Screen.Settings
-            currentRoute == Screen.Donation.route -> Screen.Donation
+    val currentScreen = remember(selectedTabRoute) {
+        when (selectedTabRoute) {
+            Screen.Timetable.route -> Screen.Timetable
+            Screen.Courses.route -> Screen.Courses
+            Screen.Tasks.route -> Screen.Tasks
             else -> Screen.Dashboard
         }
     }
@@ -426,25 +449,25 @@ private fun MainTopChrome(
 @Composable
 private fun MainBottomChrome(
     navController: NavHostController,
-    onNavigateToTopLevelTab: (String, Boolean) -> Unit
+    selectedTabRoute: String,
+    onSelectTopLevelTab: (String, Int?) -> Unit
 ) {
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
-    if (!Screen.isTopLevelRoute(currentRoute)) return
+    val isOnMainTabsFlow = remember(navController) {
+        navController.currentBackStackEntryFlow
+            .map { it.destination.route == MAIN_TABS_ROUTE }
+            .distinctUntilChanged()
+    }
+    val isOnMainTabs by isOnMainTabsFlow.collectAsStateWithLifecycle(initialValue = true)
+    if (!isOnMainTabs) return
 
-    val onNavigate = remember(onNavigateToTopLevelTab) {
+    val onNavigate = remember(onSelectTopLevelTab) {
         { screen: Screen ->
-            val targetRoute = if (screen == Screen.Courses) {
-                Screen.coursesRoute(0)
-            } else {
-                screen.route
-            }
-            onNavigateToTopLevelTab(targetRoute, true)
+            onSelectTopLevelTab(screen.route, null)
         }
     }
 
     AppBottomBar(
-        currentRoute = currentRoute,
+        currentRoute = selectedTabRoute,
         onNavigate = onNavigate
     )
 }
@@ -455,15 +478,19 @@ private fun MainScaffoldBody(
     innerPadding: PaddingValues,
     content: @Composable (Modifier) -> Unit
 ) {
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val isTopLevel = Screen.isTopLevelRoute(navBackStackEntry?.destination?.route)
+    val isOnMainTabsFlow = remember(navController) {
+        navController.currentBackStackEntryFlow
+            .map { it.destination.route == MAIN_TABS_ROUTE }
+            .distinctUntilChanged()
+    }
+    val isOnMainTabs by isOnMainTabsFlow.collectAsStateWithLifecycle(initialValue = true)
     val baseModifier = remember(innerPadding) {
         Modifier
             .fillMaxSize()
             .padding(innerPadding)
             .consumeWindowInsets(innerPadding)
     }
-    val bodyModifier = if (isTopLevel) {
+    val bodyModifier = if (isOnMainTabs) {
         baseModifier.windowInsetsPadding(
             ScaffoldDefaultsInsets.only(WindowInsetsSides.Horizontal)
         )
@@ -477,7 +504,10 @@ private fun MainScaffoldBody(
 private fun MainNavHost(
     navController: NavHostController,
     authViewModel: AuthViewModel,
+    selectedTabRoute: String,
+    coursesInitialTab: Int,
     reducedMotion: Boolean,
+    onSelectTopLevelTab: (String, Int?) -> Unit,
     onNavigateBack: () -> Unit,
     onNavigateToTimetable: () -> Unit,
     onNavigateToTasks: () -> Unit,
@@ -495,7 +525,7 @@ private fun MainNavHost(
 ) {
     NavHost(
         navController = navController,
-        startDestination = Screen.Dashboard.route,
+        startDestination = MAIN_TABS_ROUTE,
         enterTransition = { NavTransitions.topLevelEnter(reducedMotion) },
         exitTransition = { NavTransitions.topLevelExit(reducedMotion) },
         popEnterTransition = { NavTransitions.topLevelEnter(reducedMotion) },
@@ -503,53 +533,28 @@ private fun MainNavHost(
         modifier = modifier
     ) {
         composable(
-            route = Screen.Dashboard.route,
-            enterTransition = { NavTransitions.topLevelEnter(reducedMotion) },
-            exitTransition = { NavTransitions.topLevelExit(reducedMotion) }
+            route = MAIN_TABS_ROUTE,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { NavTransitions.drillInExit(reducedMotion) },
+            popEnterTransition = { NavTransitions.drillInPopEnter(reducedMotion) }
         ) {
-            val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
-            DashboardScreen(
+            BackHandler(enabled = selectedTabRoute != Screen.Dashboard.route) {
+                onSelectTopLevelTab(Screen.Dashboard.route, null)
+            }
+            TopLevelTabsHost(
+                selectedTabRoute = selectedTabRoute,
+                coursesInitialTab = coursesInitialTab,
+                authViewModel = authViewModel,
+                reducedMotion = reducedMotion,
                 onNavigateToTimetable = onNavigateToTimetable,
                 onNavigateToTasks = onNavigateToTasks,
                 onNavigateToCourses = onNavigateToCourses,
-                onNavigateToPass = onOpenPass,
-                onOpenLogin = onOpenLogin,
-                isSyncing = isSyncing,
-                onSync = triggerSync
-            )
-        }
-        composable(
-            route = Screen.Timetable.route,
-            enterTransition = { NavTransitions.topLevelEnter(reducedMotion) },
-            exitTransition = { NavTransitions.topLevelExit(reducedMotion) }
-        ) {
-            val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
-            TimetableScreen(
                 onNavigateToCourseDetail = onNavigateToCourseDetail,
-                isSyncing = isSyncing,
-                onSync = triggerSync,
-                onShowMessage = showSnackbar
-            )
-        }
-        composable(
-            route = Screen.COURSES_ROUTE,
-            arguments = listOf(
-                navArgument(Screen.ARG_TAB) {
-                    type = NavType.IntType
-                    defaultValue = 0
-                }
-            ),
-            enterTransition = { NavTransitions.topLevelEnter(reducedMotion) },
-            exitTransition = { NavTransitions.topLevelExit(reducedMotion) }
-        ) { backStackEntry ->
-            val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
-            val initialTab = backStackEntry.arguments?.getInt(Screen.ARG_TAB) ?: 0
-            CourseScreen(
-                initialTab = initialTab,
-                onNavigateToCourseDetail = onNavigateToCourseDetailWithTab,
-                isSyncing = isSyncing,
-                onSync = triggerSync,
-                onShowMessage = showSnackbar
+                onNavigateToCourseDetailWithTab = onNavigateToCourseDetailWithTab,
+                onOpenPass = onOpenPass,
+                onOpenLogin = onOpenLogin,
+                triggerSync = triggerSync,
+                showSnackbar = showSnackbar
             )
         }
         composable(
@@ -572,19 +577,6 @@ private fun MainNavHost(
                 courseId = courseId,
                 initialTab = initialTab,
                 onNavigateBack = onNavigateBack
-            )
-        }
-        composable(
-            route = Screen.Tasks.route,
-            enterTransition = { NavTransitions.topLevelEnter(reducedMotion) },
-            exitTransition = { NavTransitions.topLevelExit(reducedMotion) }
-        ) {
-            val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
-            TaskScreen(
-                onNavigateToCourseDetail = onNavigateToCourseDetail,
-                isSyncing = isSyncing,
-                onSync = triggerSync,
-                onShowMessage = showSnackbar
             )
         }
         composable(
@@ -625,6 +617,127 @@ private fun MainNavHost(
                 onNavigateBack = onNavigateBack
             )
         }
+    }
+}
+
+/**
+ * Retains visited top-level tabs in memory so switching tabs does zero re-composition,
+ * zero layout for hidden tabs, zero GPU draw for hidden tabs, and uses a GPU-only
+ * graphicsLayer alpha transition for the newly visible tab.
+ */
+@Composable
+private fun TopLevelTabsHost(
+    selectedTabRoute: String,
+    coursesInitialTab: Int,
+    authViewModel: AuthViewModel,
+    reducedMotion: Boolean,
+    onNavigateToTimetable: () -> Unit,
+    onNavigateToTasks: () -> Unit,
+    onNavigateToCourses: (Int) -> Unit,
+    onNavigateToCourseDetail: (String) -> Unit,
+    onNavigateToCourseDetailWithTab: (String, Int) -> Unit,
+    onOpenPass: () -> Unit,
+    onOpenLogin: () -> Unit,
+    triggerSync: () -> Unit,
+    showSnackbar: (String) -> Unit
+) {
+    val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
+    val mountedTabs = remember { mutableStateListOf(Screen.Dashboard.route) }
+    if (selectedTabRoute !in mountedTabs) {
+        mountedTabs.add(selectedTabRoute)
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        mountedTabs.forEach { tabRoute ->
+            key(tabRoute) {
+                RetainedTabContainer(
+                    visible = tabRoute == selectedTabRoute,
+                    reducedMotion = reducedMotion
+                ) {
+                    when (tabRoute) {
+                        Screen.Dashboard.route -> {
+                            DashboardScreen(
+                                onNavigateToTimetable = onNavigateToTimetable,
+                                onNavigateToTasks = onNavigateToTasks,
+                                onNavigateToCourses = onNavigateToCourses,
+                                onNavigateToPass = onOpenPass,
+                                onOpenLogin = onOpenLogin,
+                                isSyncing = isSyncing,
+                                onSync = triggerSync
+                            )
+                        }
+                        Screen.Timetable.route -> {
+                            TimetableScreen(
+                                onNavigateToCourseDetail = onNavigateToCourseDetail,
+                                isSyncing = isSyncing,
+                                onSync = triggerSync,
+                                onShowMessage = showSnackbar
+                            )
+                        }
+                        Screen.Courses.route -> {
+                            CourseScreen(
+                                initialTab = coursesInitialTab,
+                                onNavigateToCourseDetail = onNavigateToCourseDetailWithTab,
+                                isSyncing = isSyncing,
+                                onSync = triggerSync,
+                                onShowMessage = showSnackbar
+                            )
+                        }
+                        Screen.Tasks.route -> {
+                            TaskScreen(
+                                onNavigateToCourseDetail = onNavigateToCourseDetail,
+                                isSyncing = isSyncing,
+                                onSync = triggerSync,
+                                onShowMessage = showSnackbar
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RetainedTabContainer(
+    visible: Boolean,
+    reducedMotion: Boolean,
+    content: @Composable () -> Unit
+) {
+    val alphaAnim = remember { Animatable(if (visible) 1f else 0f) }
+
+    LaunchedEffect(visible, reducedMotion) {
+        if (visible) {
+            if (reducedMotion) {
+                alphaAnim.snapTo(1f)
+            } else {
+                alphaAnim.snapTo(0.92f)
+                alphaAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = MotionTokens.Fast,
+                        easing = MotionTokens.EmphasizedDecelerate
+                    )
+                )
+            }
+        } else {
+            alphaAnim.snapTo(0f)
+        }
+    }
+
+    val slotModifier = if (visible) {
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = alphaAnim.value }
+    } else {
+        Modifier
+            .fillMaxSize()
+            .clearAndSetSemantics {}
+            .layout { _, _ -> layout(0, 0) {} }
+    }
+
+    Box(modifier = slotModifier) {
+        content()
     }
 }
 

@@ -2,6 +2,8 @@ package tw.edu.irika.nttueclass.presentation.task
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,9 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,13 +36,13 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +60,6 @@ import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.presentation.common.ItemDetailSheet
 import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
-import tw.edu.irika.nttueclass.ui.motion.MotionStateContent
 import tw.edu.irika.nttueclass.ui.motion.TaskListSkeleton
 import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
@@ -104,95 +103,88 @@ fun TaskScreen(
         }
     }
 
-    MotionStateContent(
-        targetState = uiState,
-        contentKey = { it::class },
-        label = "TaskScreenState",
-        modifier = Modifier.fillMaxSize()
-    ) { state ->
-        when (state) {
-            is TaskUiState.Loading -> {
-                TaskListSkeleton(modifier = Modifier.fillMaxSize())
-            }
-            is TaskUiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
+    when (val state = uiState) {
+        is TaskUiState.Loading -> {
+            TaskListSkeleton(modifier = Modifier.fillMaxSize())
+        }
+        is TaskUiState.Error -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = state.message,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center
-                        )
-                        if (state.canRetry) {
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = { viewModel.retry() },
-                                shape = BUTTON_SHAPE
-                            ) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("重試載入")
-                            }
+                    Text(
+                        text = state.message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center
+                    )
+                    if (state.canRetry) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = { viewModel.retry() },
+                            shape = BUTTON_SHAPE
+                        ) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("重試載入")
                         }
                     }
                 }
             }
-            is TaskUiState.Success -> {
-                val effectiveSyncing = isSyncing || state.isSyncing
+        }
+        is TaskUiState.Success -> {
+            val effectiveSyncing = isSyncing || state.isSyncing
 
-                Column(
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+            ) {
+                // 頂部大分類分頁：作業 / 測驗 / 問卷
+                PrimaryTabRow(
+                    selectedTabIndex = state.selectedCategory,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 16.dp)
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
                 ) {
-                    // 頂部大分類分頁：作業 / 測驗 / 問卷
-                    PrimaryTabRow(
-                        selectedTabIndex = state.selectedCategory,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                    ) {
-                        state.categoryTabs.forEachIndexed { index, title ->
-                            Tab(
-                                selected = state.selectedCategory == index,
-                                onClick = { viewModel.onCategorySelect(index) },
-                                text = {
-                                    Text(
-                                        text = title,
-                                        fontWeight = if (state.selectedCategory == index) FontWeight.Bold else FontWeight.Normal,
-                                        style = MaterialTheme.typography.titleSmall
-                                    )
-                                }
-                            )
-                        }
+                    state.categoryTabs.forEachIndexed { index, title ->
+                        Tab(
+                            selected = state.selectedCategory == index,
+                            onClick = { viewModel.onCategorySelect(index) },
+                            text = {
+                                Text(
+                                    text = title,
+                                    fontWeight = if (state.selectedCategory == index) FontWeight.Bold else FontWeight.Normal,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                        )
                     }
+                }
 
-                    // 篩選 Chip 橫列
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        itemsIndexed(
-                            items = state.filterOptions,
-                            key = { index, _ -> "filter_$index" },
-                            contentType = { _, _ -> "filter_chip" }
-                        ) { index, label ->
+                // 篩選 Chip 橫列
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    state.filterOptions.forEachIndexed { index, label ->
+                        key(index) {
                             val isSelected = state.selectedFilter == index
                             FilterChip(
                                 selected = isSelected,
@@ -210,165 +202,164 @@ fun TaskScreen(
                             )
                         }
                     }
+                }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                    val listState = rememberLazyListState()
-                    LaunchedEffect(state.selectedCategory, state.selectedFilter) {
-                        listState.scrollToItem(0)
-                    }
+                val listState = rememberLazyListState()
+                LaunchedEffect(state.selectedCategory, state.selectedFilter) {
+                    listState.scrollToItem(0)
+                }
 
-                    PullToRefreshBox(
-                        isRefreshing = effectiveSyncing,
-                        onRefresh = onSync,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
-                        if (state.filteredTasks.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(32.dp),
-                                contentAlignment = Alignment.Center
+                PullToRefreshBox(
+                    isRefreshing = effectiveSyncing,
+                    onRefresh = onSync,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    if (state.filteredTasks.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (state.isCurrentCategoryEmpty) {
-                                            Icons.Default.EventBusy
-                                        } else {
-                                            Icons.Default.CheckCircle
-                                        },
-                                        contentDescription = null,
-                                        tint = if (state.isCurrentCategoryEmpty) {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                        } else {
-                                            StatusSuccess
-                                        },
-                                        modifier = Modifier.size(56.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(16.dp))
-                                    Text(
-                                        text = if (state.isCurrentCategoryEmpty) {
-                                            "目前尚無${state.categoryName}"
-                                        } else {
-                                            "太棒了！本分類目前沒有待辦事項"
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = if (state.isCurrentCategoryEmpty) {
-                                            "請點擊下方按鈕同步臺東大學最新${state.categoryName}。"
-                                        } else {
-                                            "所選篩選條件下目前無${state.categoryName}項目。"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    if (state.isCurrentCategoryEmpty) {
-                                        Spacer(modifier = Modifier.height(20.dp))
-                                        Button(
-                                            onClick = onSync,
-                                            shape = BUTTON_SHAPE
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Refresh,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("立即同步", fontWeight = FontWeight.Bold)
-                                        }
+                                Icon(
+                                    imageVector = if (state.isCurrentCategoryEmpty) {
+                                        Icons.Default.EventBusy
+                                    } else {
+                                        Icons.Default.CheckCircle
+                                    },
+                                    contentDescription = null,
+                                    tint = if (state.isCurrentCategoryEmpty) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                    } else {
+                                        StatusSuccess
+                                    },
+                                    modifier = Modifier.size(56.dp)
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+                                Text(
+                                    text = if (state.isCurrentCategoryEmpty) {
+                                        "目前尚無${state.categoryName}"
+                                    } else {
+                                        "太棒了！本分類目前沒有待辦事項"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = if (state.isCurrentCategoryEmpty) {
+                                        "請點擊下方按鈕同步臺東大學最新${state.categoryName}。"
+                                    } else {
+                                        "所選篩選條件下目前無${state.categoryName}項目。"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (state.isCurrentCategoryEmpty) {
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    Button(
+                                        onClick = onSync,
+                                        shape = BUTTON_SHAPE
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("立即同步", fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
-                        } else {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                contentPadding = PaddingValues(bottom = 24.dp)
-                            ) {
-                                items(
-                                    items = state.filteredTasks,
-                                    key = { it.id },
-                                    contentType = { "task" }
-                                ) { task ->
-                                    TaskCard(
-                                        task = task,
-                                        isDark = isDark,
-                                        onClick = { viewModel.openTaskDetail(task) },
-                                        modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
-                                    )
-                                }
+                        }
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(bottom = 24.dp)
+                        ) {
+                            items(
+                                items = state.filteredTasks,
+                                key = { it.id },
+                                contentType = { "task" }
+                            ) { task ->
+                                TaskCard(
+                                    task = task,
+                                    isDark = isDark,
+                                    onClick = { viewModel.openTaskDetail(task) }
+                                )
                             }
                         }
                     }
                 }
+            }
 
-                // 任務詳細資訊 Sheet
-                state.selectedTaskForDetail?.let { task ->
-                    val typeName = when (task.type) {
-                        TaskType.ASSIGNMENT -> "作業"
-                        TaskType.QUESTIONNAIRE -> "問卷"
-                        TaskType.QUIZ, TaskType.EXAM -> "測驗"
-                    }
-                    val statusText = when {
-                        task.isSubmitted -> "已繳交"
-                        task.status == TaskStatus.OVERDUE -> "未繳交 (已逾期)"
-                        else -> "未繳交"
-                    }
-                    val subtitle = buildList {
-                        add(typeName)
-                        if (task.courseName.isNotBlank()) add(task.courseName)
-                        add(if (task.dueDateTime.isNotBlank()) "截止：${task.dueDateTime}" else "無具體期限")
-                        add(statusText)
-                        task.score?.takeIf { it.isNotBlank() }?.let { add("成績：$it") }
-                    }.joinToString(" · ")
-
-                    val path = when (task.type) {
-                        TaskType.ASSIGNMENT -> "homeworkList"
-                        TaskType.QUESTIONNAIRE -> "questionnaireList"
-                        TaskType.QUIZ, TaskType.EXAM -> "examList"
-                    }
-                    val targetUrl = when {
-                        task.url.isNotBlank() -> task.url
-                        task.courseId.isNotBlank() && !task.courseId.startsWith("c_") -> {
-                            "${NttuHttpClient.BASE_URL}/course/$path/${task.courseId}"
-                        }
-                        else -> "${NttuHttpClient.BASE_URL}/course"
-                    }
-
-                    ItemDetailSheet(
-                        title = task.title,
-                        subtitle = subtitle,
-                        content = task.content.ifBlank { "（尚無詳細說明，可點擊下方按鈕至 eClass 檢視）" },
-                        attachments = state.selectedTaskAttachments,
-                        isLoading = state.isLoadingTaskDetail,
-                        externalUrl = targetUrl,
-                        onDismiss = { viewModel.selectTaskForDetail(null) },
-                        onOpenUrl = { url ->
-                            safeOpenUrl(context, url, baseUrl = NttuHttpClient.BASE_URL)?.let(showMessage)
-                        },
-                        onNavigateToCourse = if (task.courseId.isNotBlank()) {
-                            {
-                                viewModel.selectTaskForDetail(null)
-                                onNavigateToCourseDetail(task.courseId)
-                            }
-                        } else {
-                            null
-                        },
-                        courseButtonLabel = "前往課程專區"
-                    )
+            // 任務詳細資訊 Sheet
+            state.selectedTaskForDetail?.let { task ->
+                val typeName = when (task.type) {
+                    TaskType.ASSIGNMENT -> "作業"
+                    TaskType.QUESTIONNAIRE -> "問卷"
+                    TaskType.QUIZ, TaskType.EXAM -> "測驗"
                 }
+                val statusText = when {
+                    task.isSubmitted -> "已繳交"
+                    task.status == TaskStatus.OVERDUE -> "未繳交 (已逾期)"
+                    else -> "未繳交"
+                }
+                val subtitle = buildList {
+                    add(typeName)
+                    if (task.courseName.isNotBlank()) add(task.courseName)
+                    add(if (task.dueDateTime.isNotBlank()) "截止：${task.dueDateTime}" else "無具體期限")
+                    add(statusText)
+                    task.score?.takeIf { it.isNotBlank() }?.let { add("成績：$it") }
+                }.joinToString(" · ")
+
+                val path = when (task.type) {
+                    TaskType.ASSIGNMENT -> "homeworkList"
+                    TaskType.QUESTIONNAIRE -> "questionnaireList"
+                    TaskType.QUIZ, TaskType.EXAM -> "examList"
+                }
+                val targetUrl = when {
+                    task.url.isNotBlank() -> task.url
+                    task.courseId.isNotBlank() && !task.courseId.startsWith("c_") -> {
+                        "${NttuHttpClient.BASE_URL}/course/$path/${task.courseId}"
+                    }
+                    else -> "${NttuHttpClient.BASE_URL}/course"
+                }
+
+                ItemDetailSheet(
+                    title = task.title,
+                    subtitle = subtitle,
+                    content = task.content.ifBlank { "（尚無詳細說明，可點擊下方按鈕至 eClass 檢視）" },
+                    attachments = state.selectedTaskAttachments,
+                    isLoading = state.isLoadingTaskDetail,
+                    externalUrl = targetUrl,
+                    onDismiss = { viewModel.selectTaskForDetail(null) },
+                    onOpenUrl = { url ->
+                        safeOpenUrl(context, url, baseUrl = NttuHttpClient.BASE_URL)?.let(showMessage)
+                    },
+                    onNavigateToCourse = if (task.courseId.isNotBlank()) {
+                        {
+                            viewModel.selectTaskForDetail(null)
+                            onNavigateToCourseDetail(task.courseId)
+                        }
+                    } else {
+                        null
+                    },
+                    courseButtonLabel = "前往課程專區"
+                )
             }
         }
     }
@@ -423,16 +414,20 @@ private fun TaskCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = TAG_SHAPE
+                    Box(
+                        modifier = Modifier
+                            .background(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = TAG_SHAPE
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = typeTag,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
                     if (task.courseName.isNotBlank()) {
@@ -448,16 +443,20 @@ private fun TaskCard(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Surface(
-                    color = statusColor.copy(alpha = 0.15f),
-                    shape = TAG_SHAPE
+                Box(
+                    modifier = Modifier
+                        .background(
+                            color = statusColor.copy(alpha = 0.15f),
+                            shape = TAG_SHAPE
+                        )
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = statusColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        color = statusColor
                     )
                 }
             }

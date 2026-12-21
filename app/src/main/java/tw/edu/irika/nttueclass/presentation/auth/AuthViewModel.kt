@@ -289,16 +289,19 @@ class AuthViewModel(
 
     fun checkSmartSync(displayVersionCode: Long) {
         if (!authSessionManager.isAuthenticated()) return
-        val lastVersion = authManager.secureStorage.getLastAppVersionCode()
-        val isUpgrade = lastVersion > 0 && displayVersionCode > lastVersion
-        val isFirstRecordedVersion = lastVersion == 0L
-        val lastSync = authManager.secureStorage.getLastSyncTimestamp()
-        val isStale = (System.currentTimeMillis() - lastSync) > 12 * 60 * 60 * 1000L
+        viewModelScope.launch(dispatchers.io) {
+            if (!authSessionManager.isAuthenticated()) return@launch
+            val lastVersion = authManager.secureStorage.getLastAppVersionCode()
+            val isUpgrade = lastVersion > 0 && displayVersionCode > lastVersion
+            val isFirstRecordedVersion = lastVersion == 0L
+            val lastSync = authManager.secureStorage.getLastSyncTimestamp()
+            val isStale = (System.currentTimeMillis() - lastSync) > 12 * 60 * 60 * 1000L
 
-        authManager.secureStorage.saveLastAppVersionCode(displayVersionCode)
+            authManager.secureStorage.saveLastAppVersionCode(displayVersionCode)
 
-        if (isUpgrade || isFirstRecordedVersion || isStale) {
-            triggerSync(emitEvents = false)
+            if (isUpgrade || isFirstRecordedVersion || isStale) {
+                triggerSync(emitEvents = false)
+            }
         }
     }
 }

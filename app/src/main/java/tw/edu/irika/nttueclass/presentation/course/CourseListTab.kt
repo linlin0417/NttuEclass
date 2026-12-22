@@ -285,9 +285,9 @@ fun CourseListTab(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = if (searchQuery.isNotBlank()) {
-                        "請嘗試更換關鍵字重新搜尋。"
+                        "請更換關鍵字。"
                     } else {
-                        "您可手動新增自訂課程，或點擊同步學校課程。"
+                        "可手動新增課程或同步。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

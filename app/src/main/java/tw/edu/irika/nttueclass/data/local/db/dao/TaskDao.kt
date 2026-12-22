@@ -21,6 +21,9 @@ interface TaskDao {
     @Query("UPDATE tasks SET content = :content, attachmentsJson = :attachmentsJson WHERE id = :id")
     suspend fun updateDetail(id: String, content: String, attachmentsJson: String)
 
+    @Query("UPDATE tasks SET isIgnored = :isIgnored WHERE id = :id")
+    suspend fun setIgnored(id: String, isIgnored: Boolean)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(tasks: List<TaskEntity>)
 

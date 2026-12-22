@@ -33,6 +33,25 @@ class TaskRepositoryTest {
             when (method.name) {
                 "getAllTasks" -> flowOf(tasks.toList())
                 "getAllTasksList" -> tasks.toList()
+                "updateDetail" -> {
+                    val id = args[0] as String
+                    val content = args[1] as String
+                    val attachmentsJson = args[2] as String
+                    val idx = tasks.indexOfFirst { it.id == id }
+                    if (idx >= 0) {
+                        tasks[idx] = tasks[idx].copy(content = content, attachmentsJson = attachmentsJson)
+                    }
+                    Unit
+                }
+                "setIgnored" -> {
+                    val id = args[0] as String
+                    val ignored = args[1] as Boolean
+                    val idx = tasks.indexOfFirst { it.id == id }
+                    if (idx >= 0) {
+                        tasks[idx] = tasks[idx].copy(isIgnored = ignored)
+                    }
+                    Unit
+                }
                 "insertAll" -> {
                     @Suppress("UNCHECKED_CAST")
                     val list = args[0] as List<TaskEntity>
@@ -144,5 +163,101 @@ class TaskRepositoryTest {
 
         val result = repo.syncTasks()
         assertEquals(false, result)
+    }
+
+    @Test
+    fun testSetTaskIgnoredPersistsAndTriggersCounterUpdate() = runTest {
+        val taskEntities = mutableListOf(
+            TaskEntity(
+                id = "t1",
+                courseId = "101",
+                courseName = "演算法",
+                title = "作業 1",
+                type = "ASSIGNMENT",
+                dueDateTime = "2026/12/25 23:59",
+                remainingHours = 50L,
+                status = "PENDING",
+                score = null,
+                isSubmitted = false,
+                isIgnored = false
+            )
+        )
+        var counterUpdates = 0
+        val countingCourseRepo = object : tw.edu.irika.nttueclass.domain.repository.ICourseRepository {
+            override fun getCoursesStream() = fakeCourseRepo.getCoursesStream()
+            override suspend fun syncCourses() = true
+            override suspend fun addCourse(course: tw.edu.irika.nttueclass.domain.model.Course) {}
+            override suspend fun deleteCourse(courseId: String) {}
+            override suspend fun crossEnrichCoursesAndTimetable() {}
+            override suspend fun updateCourseCounters() { counterUpdates++ }
+        }
+        val repo = TaskRepository(
+            taskDao = createFakeTaskDao(taskEntities),
+            courseDao = createFakeCourseDao(),
+            sessionManager = createSessionManager(),
+            storage = fakeStorage,
+            courseRepositoryProvider = Provider { countingCourseRepo },
+            dispatchers = TestDispatcherProvider()
+        )
+        fakeStorage.saveCredentials("11411188", "pass")
+
+        repo.setTaskIgnored("t1", true)
+        assertTrue(taskEntities[0].isIgnored)
+        assertTrue(repo.getTasksStream().first()[0].isIgnored)
+        assertEquals(1, counterUpdates)
+
+        repo.setTaskIgnored("t1", false)
+        assertEquals(false, taskEntities[0].isIgnored)
+        assertEquals(2, counterUpdates)
+    }
+
+    @Test
+    fun testSyncTasksPreservesIgnoredFlag() = runTest {
+        val taskEntities = mutableListOf(
+            TaskEntity(
+                id = "101_ASSIGNMENT_55",
+                courseId = "101",
+                courseName = "演算法",
+                title = "作業 1",
+                type = "ASSIGNMENT",
+                dueDateTime = "2026/12/25 23:59",
+                remainingHours = 50L,
+                status = "PENDING",
+                score = null,
+                isSubmitted = false,
+                isIgnored = true
+            )
+        )
+        val courses = listOf(CourseEntity("101", "CS101", "演算法", "陳老師", "R101", 3, "115-1"))
+        val html = """
+            <table class="table">
+              <thead><tr><th>名稱</th><th>截止期限</th><th>繳交狀態</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><a href="/course/homework/55">作業 1</a></td>
+                  <td>2026/12/25 23:59</td>
+                  <td>未繳交</td>
+                </tr>
+              </tbody>
+            </table>
+        """.trimIndent()
+        val sessionManager = tw.edu.irika.nttueclass.testutil.FakeSessionManager(
+            storage = fakeStorage,
+            htmlToReturn = html
+        )
+        val repo = TaskRepository(
+            taskDao = createFakeTaskDao(taskEntities),
+            courseDao = createFakeCourseDao(courses),
+            sessionManager = sessionManager,
+            storage = fakeStorage,
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
+        )
+        fakeStorage.saveCredentials("11411188", "pass")
+
+        val ok = repo.syncTasks()
+        assertTrue(ok)
+        val merged = taskEntities.firstOrNull { it.id == "101_ASSIGNMENT_55" }
+        assertTrue(merged != null && merged.isIgnored)
     }
 }

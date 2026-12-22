@@ -340,7 +340,7 @@ private fun EmptyTimetableState(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "您可直接點擊「手動新增課程節次」自訂排課，或下拉重新整理從學校伺服器同步。",
+                text = "可手動新增節次，或下拉同步課表。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

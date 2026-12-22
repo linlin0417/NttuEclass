@@ -93,7 +93,7 @@ class TaskViewModelTest {
 
         var state = viewModel.uiState.value as TaskUiState.Success
         assertEquals(
-            listOf("全部 (4)", "待繳交 (2)", "即將截止 (1)", "已逾期 (1)", "已完成 (1)"),
+            listOf("全部 (4)", "待繳交 (2)", "即將截止 (1)", "已逾期 (1)", "已完成 (1)", "已忽略 (0)"),
             state.filterOptions
         )
 
@@ -190,6 +190,43 @@ class TaskViewModelTest {
         runCurrent()
 
         assertTrue(viewModel.uiState.value is TaskUiState.Success)
+        job.cancel()
+    }
+
+    @Test
+    fun testIgnoreAndRestoreTaskUpdatesCountsAndFilters() = runTest {
+        val activeTask = TaskItem("t1", "c1", "課", "作業1", TaskType.ASSIGNMENT, "2026/12/25", 40, TaskStatus.WARNING)
+        val otherTask = TaskItem("t2", "c1", "課", "作業2", TaskType.ASSIGNMENT, "2026/12/28", 100, TaskStatus.PENDING)
+        fakeTaskRepo.tasksFlow.value = listOf(activeTask, otherTask)
+
+        val viewModel = createViewModel()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        runCurrent()
+
+        viewModel.setTaskIgnored(activeTask, true)
+        runCurrent()
+
+        var state = viewModel.uiState.value as TaskUiState.Success
+        assertEquals(listOf("作業 (1)", "測驗 (0)", "問卷 (0)"), state.categoryTabs)
+        assertEquals(
+            listOf("全部 (1)", "待繳交 (1)", "即將截止 (0)", "已逾期 (0)", "已完成 (0)", "已忽略 (1)"),
+            state.filterOptions
+        )
+        assertEquals(listOf("t2"), state.filteredTasks.map { it.id })
+
+        viewModel.onFilterSelect(5)
+        runCurrent()
+        state = viewModel.uiState.value as TaskUiState.Success
+        assertEquals(listOf("t1"), state.filteredTasks.map { it.id })
+
+        viewModel.setTaskIgnored(activeTask.copy(isIgnored = true), false)
+        runCurrent()
+        state = viewModel.uiState.value as TaskUiState.Success
+        assertEquals(listOf("作業 (2)", "測驗 (0)", "問卷 (0)"), state.categoryTabs)
+        assertTrue(state.filteredTasks.isEmpty())
+
         job.cancel()
     }
 }

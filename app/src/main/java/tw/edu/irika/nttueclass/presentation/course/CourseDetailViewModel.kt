@@ -59,6 +59,7 @@ sealed interface CourseDetailEvent {
         val fileExtension: String
     ) : CourseDetailEvent
     data class OpenExternalUrl(val url: String, val noticeMessage: String? = null) : CourseDetailEvent
+    data class TaskIgnoredChanged(val task: TaskItem, val ignored: Boolean) : CourseDetailEvent
     data object CourseDeleted : CourseDetailEvent
 }
 
@@ -233,11 +234,13 @@ class CourseDetailViewModel @Inject constructor(
 
                 val courseTasks = raw.tasks
                     .filter { matchesCourse(it.courseId, it.courseName, course) }
+                val activeCourseTasks = courseTasks.filterNot { it.isIgnored }
+                val ignoredCourseTasks = courseTasks.filter { it.isIgnored }
 
                 var assignmentCount = 0
                 var quizCount = 0
                 var questionnaireCount = 0
-                for (task in courseTasks) {
+                for (task in activeCourseTasks) {
                     when (task.type) {
                         TaskType.ASSIGNMENT -> assignmentCount++
                         TaskType.QUIZ, TaskType.EXAM -> quizCount++
@@ -245,17 +248,19 @@ class CourseDetailViewModel @Inject constructor(
                     }
                 }
                 val taskCounts = TaskTypeCounts(
-                    all = courseTasks.size,
+                    all = activeCourseTasks.size,
                     assignment = assignmentCount,
                     quiz = quizCount,
-                    questionnaire = questionnaireCount
+                    questionnaire = questionnaireCount,
+                    ignored = ignoredCourseTasks.size
                 )
 
                 val filteredCourseTasks = when (filters.taskTypeFilter) {
-                    1 -> courseTasks.filter { it.type == TaskType.ASSIGNMENT }
-                    2 -> courseTasks.filter { it.type == TaskType.QUIZ || it.type == TaskType.EXAM }
-                    3 -> courseTasks.filter { it.type == TaskType.QUESTIONNAIRE }
-                    else -> courseTasks
+                    1 -> activeCourseTasks.filter { it.type == TaskType.ASSIGNMENT }
+                    2 -> activeCourseTasks.filter { it.type == TaskType.QUIZ || it.type == TaskType.EXAM }
+                    3 -> activeCourseTasks.filter { it.type == TaskType.QUESTIONNAIRE }
+                    4 -> ignoredCourseTasks
+                    else -> activeCourseTasks
                 }.toImmutableList()
 
                 val courseSlots = raw.timetableSlots
@@ -357,7 +362,23 @@ class CourseDetailViewModel @Inject constructor(
     }
 
     fun onTaskTypeFilterSelect(filterIndex: Int) {
-        _taskTypeFilter.value = filterIndex.coerceIn(0, 3)
+        _taskTypeFilter.value = filterIndex.coerceIn(0, 4)
+    }
+
+    fun setTaskIgnored(task: TaskItem, ignored: Boolean) {
+        viewModelScope.launch {
+            try {
+                taskRepository.setTaskIgnored(task.id, ignored)
+                if (_selectedTaskForDetail.value?.id == task.id) {
+                    _selectedTaskForDetail.value = _selectedTaskForDetail.value?.copy(isIgnored = ignored)
+                }
+                _events.send(CourseDetailEvent.TaskIgnoredChanged(task, ignored))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                emitErrorMessage("更新失敗", e)
+            }
+        }
     }
 
     fun setShowAddMaterialDialog(show: Boolean) {

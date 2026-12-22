@@ -18,7 +18,8 @@ data class TaskTypeCounts(
     val all: Int = 0,
     val assignment: Int = 0,
     val quiz: Int = 0,
-    val questionnaire: Int = 0
+    val questionnaire: Int = 0,
+    val ignored: Int = 0
 )
 
 @Immutable

@@ -2,6 +2,7 @@ package tw.edu.irika.nttueclass.presentation.dashboard
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
@@ -74,6 +76,7 @@ fun DashboardScreen(
     onNavigateToCourses: (initialTab: Int) -> Unit,
     onNavigateToPass: () -> Unit,
     onOpenLogin: () -> Unit,
+    onNavigateToTaskCalendar: () -> Unit = {},
     isSyncing: Boolean = false,
     onSync: () -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel()
@@ -166,7 +169,8 @@ fun DashboardScreen(
                     UrgentTasksCard(
                         urgentTask = state.urgentTask,
                         hasTasks = state.hasTasks,
-                        onClick = onNavigateToTasks
+                        onClick = onNavigateToTasks,
+                        onOpenCalendar = onNavigateToTaskCalendar
                     )
 
                     LatestNoticesCard(
@@ -254,7 +258,7 @@ private fun LoginCtaCard(
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     Text(
-                        text = "同步個人課表、作業預警與最新課程公告",
+                        text = "同步課表、作業與課程公告",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
@@ -304,7 +308,7 @@ private fun NextClassCard(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "登入學號並同步後，此處將即時引導下一堂課教室與教師資訊。",
+                        text = "登入同步後顯示下一堂課與教室",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -314,14 +318,14 @@ private fun NextClassCard(
                     StatusChip(label = "今日課堂", highlighted = false)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "今日無課堂安排",
+                        text = "今日無課",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "享受校園生活或自主學習吧！點擊可檢視本週完整課表。",
+                        text = "點擊檢視本週課表",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -331,14 +335,14 @@ private fun NextClassCard(
                     StatusChip(label = "今日課堂", highlighted = false)
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "今日課程已全部結束",
+                        text = "今日課程已結束",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "今日課堂皆已告一段落，點擊可查閱本週排課規劃。",
+                        text = "點擊檢視本週課表",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -492,7 +496,7 @@ private fun NttuPassBanner(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "出示借書條碼與特權加密憑證",
+                        text = "借書條碼與校園憑證",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -512,6 +516,7 @@ private fun UrgentTasksCard(
     urgentTask: DashboardTaskSummary?,
     hasTasks: Boolean,
     onClick: () -> Unit,
+    onOpenCalendar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -543,17 +548,46 @@ private fun UrgentTasksCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "待辦作業預警",
+                        text = "待辦作業",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Text(
-                    text = "查看全部",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        shape = STATUS_BADGE_SHAPE,
+                        modifier = Modifier.clickable(onClick = onOpenCalendar)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CalendarMonth,
+                                contentDescription = "功課繳交日曆",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "日曆",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = "全部",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -561,7 +595,7 @@ private fun UrgentTasksCard(
             when {
                 !hasTasks -> {
                     Text(
-                        text = "目前無待辦作業或測驗，點擊查看全部或同步學校學園資料。",
+                        text = "目前無待辦項目",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -569,7 +603,7 @@ private fun UrgentTasksCard(
 
                 urgentTask == null -> {
                     Text(
-                        text = "太棒了！所有作業與測驗皆已完成，目前無待繳項目。",
+                        text = "目前無待繳項目",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -683,7 +717,7 @@ private fun LatestNoticesCard(
 
             if (notices.isEmpty()) {
                 Text(
-                    text = "目前暫無最新公告，登入同步後將在此展示學校學園最新消息。",
+                    text = "目前無最新公告",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

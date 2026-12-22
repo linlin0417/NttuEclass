@@ -29,7 +29,8 @@ data class TaskEntity(
     val url: String = "",
     val content: String = "",
     val attachmentsJson: String = "[]",
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val isIgnored: Boolean = false
 ) {
     fun toDomain(): TaskItem {
         val (dynHours, dynStatus) = if (dueDateTime.isNotBlank()) {
@@ -53,7 +54,8 @@ data class TaskEntity(
             isSubmitted = isSubmitted,
             url = url,
             content = content,
-            attachments = decodeAttachments(attachmentsJson)
+            attachments = decodeAttachments(attachmentsJson),
+            isIgnored = isIgnored
         )
     }
 
@@ -71,7 +73,8 @@ data class TaskEntity(
             isSubmitted = domain.isSubmitted,
             url = domain.url,
             content = domain.content,
-            attachmentsJson = encodeAttachments(domain.attachments)
+            attachmentsJson = encodeAttachments(domain.attachments),
+            isIgnored = domain.isIgnored
         )
     }
 }

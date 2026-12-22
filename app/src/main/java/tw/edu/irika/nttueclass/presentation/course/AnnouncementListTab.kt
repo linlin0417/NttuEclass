@@ -184,9 +184,9 @@ fun AnnouncementListTab(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = if (searchQuery.isNotBlank()) {
-                        "請嘗試更換關鍵字重新搜尋。"
+                        "請更換關鍵字。"
                     } else {
-                        "請點擊下方按鈕拉取最新課程公告。"
+                        "點擊下方按鈕同步最新公告。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -584,15 +584,9 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "NttuEclass 恪守資料最小化與完全本地化原則：",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "• 直接連線至臺東大學官方網路學園，無任何第三方中繼伺服器。\n" +
-                            "• 不含廣告、行為追蹤或第三方分析 SDK。\n" +
-                            "• 帳號密碼以 Android Keystore AES-256-GCM 加密儲存於本機。\n" +
-                            "• 登出時立即清除本機憑證、資料庫快取與提醒鬧鐘。",
+                        text = "• 直接連線臺東大學網路學園，無第三方伺服器。\n" +
+                            "• 無廣告與追蹤 SDK。\n" +
+                            "• 帳號密碼僅加密儲存於本機，登出即清除。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -715,7 +709,7 @@ private fun AccountSectionCard(
 
         SettingsSwitchRow(
             title = "自動重新登入",
-            subtitle = "Session 過期時自動透過本機加密憑證靜默續期",
+            subtitle = "登入過期時自動續期",
             checked = autoReloginEnabled,
             onCheckedChange = onAutoReloginChange
         )
@@ -770,7 +764,7 @@ private fun NotificationHeaderSegment(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "課前提醒、作業截止預警與課程公告將無法推送，請授權以接收重要提醒。",
+                                text = "課前提醒、作業預警與公告需開啟通知權限。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -809,7 +803,7 @@ private fun ClassReminderSegment(
     SettingsCardSegment(position = CardSegmentPosition.MIDDLE) {
         NotificationChannelSwitchRow(
             title = "課前提醒通知",
-            subtitle = "上課前依設定時間提醒教室與教師",
+            subtitle = "上課前提醒教室與教師",
             checked = classReminderEnabled,
             onCheckedChange = onEnabledChange,
             onOpenChannelSettings = onOpenChannelSettings
@@ -841,7 +835,6 @@ private fun ClassReminderSegment(
                 }
                 SettingsSwitchRow(
                     title = "連堂課僅提醒第一節",
-                    subtitle = "同一課程連續節次僅在第一節開始前響鈴",
                     checked = consecutiveClassesFirstOnly,
                     onCheckedChange = onConsecutiveFirstOnlyChange
                 )
@@ -883,11 +876,7 @@ private fun ExactAlarmSegment(
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = if (canScheduleExactAlarms) {
-                            "已授權（可準時觸發課前提醒）"
-                        } else {
-                            "未授權（目前僅使用系統彈性排程）"
-                        },
+                        text = if (canScheduleExactAlarms) "已授權" else "未授權",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (canScheduleExactAlarms) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -921,7 +910,7 @@ private fun TaskAlertSegment(
     ) {
         NotificationChannelSwitchRow(
             title = "作業與測驗截止預警",
-            subtitle = "截止前自動推送倒數提醒",
+            subtitle = "截止前推送提醒",
             checked = taskAlertEnabled,
             onCheckedChange = onEnabledChange,
             onOpenChannelSettings = onOpenChannelSettings
@@ -971,7 +960,7 @@ private fun AnnouncementAlertSegment(
     ) {
         NotificationChannelSwitchRow(
             title = "課程公告更新通知",
-            subtitle = "背景同步發現新公告時推送提醒",
+            subtitle = "有新公告時提醒",
             checked = announcementAlertEnabled,
             onCheckedChange = onEnabledChange,
             onOpenChannelSettings = onOpenChannelSettings
@@ -981,7 +970,6 @@ private fun AnnouncementAlertSegment(
             Column(modifier = Modifier.padding(top = 4.dp)) {
                 SettingsSwitchRow(
                     title = "多則公告合併摘要",
-                    subtitle = "一次有多則新公告時合併為單一摘要通知",
                     checked = bundleAnnouncements,
                     onCheckedChange = onBundleChange
                 )
@@ -1002,7 +990,7 @@ private fun AuthAlertSegment(
     ) {
         NotificationChannelSwitchRow(
             title = "登入失效提醒",
-            subtitle = "學園 Session 無法自動續期時通知您",
+            subtitle = "需重新登入時通知",
             checked = authAlertEnabled,
             onCheckedChange = onEnabledChange,
             onOpenChannelSettings = onOpenChannelSettings
@@ -1027,7 +1015,7 @@ private fun QuietHoursSegment(
     ) {
         SettingsSwitchRow(
             title = "勿擾時段",
-            subtitle = "在指定時段內暫停推送一般提醒通知",
+            subtitle = "指定時段暫停通知",
             checked = quietHoursEnabled,
             onCheckedChange = onEnabledChange
         )
@@ -1107,7 +1095,6 @@ private fun SyncSettingsSegment(
         Spacer(modifier = Modifier.height(8.dp))
         SettingsSwitchRow(
             title = "僅在 Wi-Fi 下同步",
-            subtitle = "避免在行動數據下執行背景資料更新",
             checked = syncWifiOnly,
             onCheckedChange = onSyncWifiOnlyChange
         )
@@ -1151,7 +1138,7 @@ private fun AppearanceSectionCard(
         Spacer(modifier = Modifier.height(12.dp))
         SettingsSwitchRow(
             title = "減少動態效果",
-            subtitle = "降低頁面轉場、骨架屏閃光與圖示旋轉動畫",
+            subtitle = "降低轉場與閃光動畫",
             checked = reducedMotion,
             onCheckedChange = onReducedMotionChange
         )
@@ -1173,12 +1160,6 @@ private fun PassTokenHeaderSegment(
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "未填寫時系統會自動使用 128 個 '0' 作為佔位符。不足 128 位將自動補 '0'，超出則自動截斷。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -1193,8 +1174,8 @@ private fun PassTokenInputSegment(
         OutlinedTextField(
             value = tokenInput,
             onValueChange = onTokenInputChange,
-            label = { Text("128-bit 專屬 Token") },
-            placeholder = { Text("留空使用預設佔位符") },
+            label = { Text("專屬 Token") },
+            placeholder = { Text("留空使用預設值") },
             modifier = Modifier.fillMaxWidth(),
             supportingText = {
                 Text(
@@ -1236,14 +1217,14 @@ private fun AboutSectionCard(
         SettingsNavigationRow(
             icon = Icons.Default.Favorite,
             title = "贊助支持 NttuEclass",
-            subtitle = "查看贊助成就徽章或請作者喝杯咖啡",
+            subtitle = "支持開發或查看徽章",
             onClick = onNavigateToDonation
         )
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         SettingsNavigationRow(
             icon = Icons.Default.PrivacyTip,
             title = "隱私權政策",
-            subtitle = "完全本地化、無廣告追蹤與 Keystore 加密保護",
+            subtitle = "資料本地加密、無廣告追蹤",
             onClick = onShowPrivacyDialog
         )
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -1511,9 +1492,9 @@ private fun SettingsOptionChip(
 @Composable
 private fun SettingsSwitchRow(
     title: String,
-    subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    subtitle: String = ""
 ) {
     Row(
         modifier = Modifier
@@ -1533,11 +1514,13 @@ private fun SettingsSwitchRow(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = null)

@@ -85,7 +85,8 @@ class DashboardViewModel @Inject constructor(
         flow { emit(Unit) }
     ) { rawData, _ ->
         val coursesById = rawData.courses.associateBy { it.id }
-        val urgentTask = computeUrgentTask(rawData.tasks)?.let { task ->
+        val activeTasks = rawData.tasks.filterNot { it.isIgnored }
+        val urgentTask = computeUrgentTask(activeTasks)?.let { task ->
             DashboardTaskSummary(
                 id = task.id,
                 courseName = task.courseName,
@@ -112,7 +113,7 @@ class DashboardViewModel @Inject constructor(
             courses = rawData.courses,
             coursesById = coursesById,
             isScheduleEmpty = rawData.timetableSlots.isEmpty(),
-            hasTasks = rawData.tasks.isNotEmpty(),
+            hasTasks = activeTasks.isNotEmpty(),
             urgentTask = urgentTask,
             latestNotices = latestNotices
         )

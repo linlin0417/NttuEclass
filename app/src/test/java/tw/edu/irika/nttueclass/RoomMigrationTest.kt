@@ -134,4 +134,32 @@ class RoomMigrationTest {
         assertTrue(executedSql.any { it.contains("ALTER TABLE `tasks` ADD COLUMN `content` TEXT NOT NULL DEFAULT ''") })
         assertTrue(executedSql.any { it.contains("ALTER TABLE `tasks` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'") })
     }
+
+    @Test
+    fun testMigration7To8Versions() {
+        assertEquals(7, AppDatabase.MIGRATION_7_8.startVersion)
+        assertEquals(8, AppDatabase.MIGRATION_7_8.endVersion)
+    }
+
+    @Test
+    fun testMigration7To8ExecutesExpectedStatements() {
+        val executedSql = mutableListOf<String>()
+        val handler = java.lang.reflect.InvocationHandler { _, method, args ->
+            if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
+                executedSql.add(args[0] as String)
+            }
+            null
+        }
+
+        val fakeDb = java.lang.reflect.Proxy.newProxyInstance(
+            SupportSQLiteDatabase::class.java.classLoader,
+            arrayOf(SupportSQLiteDatabase::class.java),
+            handler
+        ) as SupportSQLiteDatabase
+
+        AppDatabase.MIGRATION_7_8.migrate(fakeDb)
+
+        assertEquals(1, executedSql.size)
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `tasks` ADD COLUMN `isIgnored` INTEGER NOT NULL DEFAULT 0") })
+    }
 }

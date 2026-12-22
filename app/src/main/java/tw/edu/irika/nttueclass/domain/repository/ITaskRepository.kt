@@ -9,4 +9,5 @@ interface ITaskRepository {
     suspend fun syncCourseTasks(courseId: String, courseName: String = ""): Result<List<TaskItem>>
     suspend fun fetchTaskDetail(id: String): Result<TaskItem> =
         Result.failure(UnsupportedOperationException("Not implemented"))
+    suspend fun setTaskIgnored(id: String, ignored: Boolean) {}
 }

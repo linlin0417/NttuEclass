@@ -187,7 +187,7 @@ fun DonationScreen(
 
                         item(key = "section_sub", contentType = "section_title") {
                             Text(
-                                text = "月度守護者訂閱 (Monthly Supporter)",
+                                text = "月訂閱",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -198,8 +198,8 @@ fun DonationScreen(
                             val formatted = prices[BillingProducts.SUB_MONTHLY_BASIC]
                             MonthlySubscriptionCard(
                                 title = "初階校園守護者",
-                                desc = "點亮校園 Pass 初階金色徽章，贊助伺服器運算",
-                                priceLabel = formatted?.let { "$it / 月" } ?: "目前無法載入價格",
+                                desc = "解鎖初階支持者徽章",
+                                priceLabel = formatted?.let { "$it / 月" } ?: "無法載入",
                                 isPriceLoaded = formatted != null && state.isConnected,
                                 isCurrentTier = donationData.tier == 1,
                                 onSubscribe = {
@@ -218,8 +218,8 @@ fun DonationScreen(
                             val formatted = prices[BillingProducts.SUB_MONTHLY_PRO]
                             MonthlySubscriptionCard(
                                 title = "核心領航者月贊助",
-                                desc = "點亮頂級動態榮譽徽章，全方位支持開源開發",
-                                priceLabel = formatted?.let { "$it / 月" } ?: "目前無法載入價格",
+                                desc = "解鎖進階支持者徽章",
+                                priceLabel = formatted?.let { "$it / 月" } ?: "無法載入",
                                 isPriceLoaded = formatted != null && state.isConnected,
                                 isCurrentTier = donationData.tier == 2,
                                 onSubscribe = {
@@ -236,7 +236,7 @@ fun DonationScreen(
 
                         item(key = "section_tip", contentType = "section_title") {
                             Text(
-                                text = "單次自由贊助 (Tip Jar)",
+                                text = "單次贊助",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -248,7 +248,7 @@ fun DonationScreen(
                             TipOptionCard(
                                 icon = Icons.Default.LocalActivity,
                                 title = "請作者打一道 maimai / 冰美式",
-                                desc = "累計次數寫入贊助整數 (已累計 ${donationData.coffeeCount} 次)",
+                                desc = "已累計 ${donationData.coffeeCount} 次",
                                 priceLabel = formatted ?: "無法載入",
                                 enabled = formatted != null && state.isConnected,
                                 onPurchase = {
@@ -264,7 +264,7 @@ fun DonationScreen(
                             TipOptionCard(
                                 icon = Icons.Default.Coffee,
                                 title = "請作者喝一杯大杯拿鐵",
-                                desc = "熬夜解析學園系統改版之精神食糧",
+                                desc = "單次支持開發",
                                 priceLabel = formatted ?: "無法載入",
                                 enabled = formatted != null && state.isConnected,
                                 onPurchase = {
@@ -280,7 +280,7 @@ fun DonationScreen(
                             TipOptionCard(
                                 icon = Icons.Default.Restaurant,
                                 title = "請作者吃一頓澎湃晚餐",
-                                desc = "爆肝修復與維護之最高能量補給",
+                                desc = "單次支持開發",
                                 priceLabel = formatted ?: "無法載入",
                                 enabled = formatted != null && state.isConnected,
                                 onPurchase = {
@@ -293,7 +293,7 @@ fun DonationScreen(
 
                         item(key = "section_badge", contentType = "section_title") {
                             Text(
-                                text = "永久榮譽專屬徽章",
+                                text = "永久徽章",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -366,7 +366,7 @@ private fun DonationHeader(isConnected: Boolean) {
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "本應用為開源社群維護工具。感謝每一位贊助者的支持，讓 NttuEclass 持續提供更好的功能與服務！",
+            text = "感謝支持 NttuEclass 持續維護。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -417,27 +417,10 @@ private fun LiveDonationStatusCard(
             )
             if (badges.isNotEmpty()) {
                 Text(
-                    text = "• 榮譽徽章：${badges.joinToString("、")}",
+                    text = "• 徽章：${badges.joinToString("、")}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-            Text(
-                text = "64-bit 贊助整數: $donationInteger (已同步至 NttuDataPass)",
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (statusMessage.isNotBlank()) {
-                Text(
-                    text = "系統日誌: $statusMessage",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -644,12 +627,12 @@ private fun PermanentBadgeCard(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "榮譽永久贊助者標記",
+                        text = "永久贊助者徽章",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "終身點亮 NttuDataPass 創始支持者榮譽勳章",
+                        text = "永久顯示支持者標記",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -678,56 +661,30 @@ private fun DonationSecurityCard(
     onRetryConnection: () -> Unit,
     onRevalidate: () -> Unit
 ) {
-    OutlinedCard(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = DonationCardMediumShape,
-        elevation = CardDefaults.outlinedCardElevation(defaultElevation = 0.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Security,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "防退款安全機制與查單校驗",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "所有贊助依 Google 規範動態查單。若訂單遭 Google 退款或作廢 (Voided)，系統將自動收回月贊助與勳章，杜絕退款騙取特權。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (!isConnected) {
-                OutlinedButton(
-                    onClick = onRetryConnection,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("重新連線 Google Play 商店", fontSize = 13.sp)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
+        if (!isConnected) {
             OutlinedButton(
-                onClick = onRevalidate,
-                modifier = Modifier.fillMaxWidth()
+                onClick = onRetryConnection,
+                modifier = Modifier.fillMaxWidth(),
+                shape = DonationSubButtonShape
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("重新檢查訂單有效性", fontSize = 13.sp)
+                Text("重新連線 Google Play", fontSize = 13.sp)
             }
+        }
+
+        OutlinedButton(
+            onClick = onRevalidate,
+            modifier = Modifier.fillMaxWidth(),
+            shape = DonationSubButtonShape
+        ) {
+            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("重新檢查購買紀錄", fontSize = 13.sp)
         }
     }
 }

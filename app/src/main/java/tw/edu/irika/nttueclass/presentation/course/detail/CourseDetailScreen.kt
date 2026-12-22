@@ -17,6 +17,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -26,8 +28,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -122,6 +126,20 @@ fun CourseDetailScreen(
                         snackbarHostState.showSnackbar(error)
                     } else if (!event.noticeMessage.isNullOrBlank()) {
                         snackbarHostState.showSnackbar(event.noticeMessage)
+                    }
+                }
+                is CourseDetailEvent.TaskIgnoredChanged -> {
+                    if (event.ignored) {
+                        val action = snackbarHostState.showSnackbar(
+                            message = "已忽略「${event.task.title}」",
+                            actionLabel = "復原",
+                            duration = SnackbarDuration.Long
+                        )
+                        if (action == SnackbarResult.ActionPerformed) {
+                            viewModel.setTaskIgnored(event.task, false)
+                        }
+                    } else {
+                        snackbarHostState.showSnackbar("已還原「${event.task.title}」")
                     }
                 }
                 is CourseDetailEvent.CourseDeleted -> {
@@ -467,6 +485,7 @@ fun CourseDetailScreen(
                                         selectedTypeFilter = state.taskTypeFilter,
                                         onTypeFilterSelect = { viewModel.onTaskTypeFilterSelect(it) },
                                         onSelectTask = { viewModel.openTaskDetail(it) },
+                                        onToggleIgnoreTask = { task -> viewModel.setTaskIgnored(task, !task.isIgnored) },
                                         onSync = { viewModel.syncTasks(course.name) },
                                         isManualCourse = state.isManualCourse
                                     )
@@ -522,6 +541,7 @@ fun CourseDetailScreen(
                         TaskType.QUIZ, TaskType.EXAM -> "測驗"
                     }
                     val statusText = when {
+                        task.isIgnored -> "已忽略"
                         task.isSubmitted -> "已繳交"
                         task.status == TaskStatus.OVERDUE -> "未繳交 (已逾期)"
                         else -> "未繳交"
@@ -549,7 +569,7 @@ fun CourseDetailScreen(
                     ItemDetailSheet(
                         title = task.title,
                         subtitle = subtitle,
-                        content = task.content.ifBlank { "（尚無詳細說明，可點擊下方按鈕至 eClass 檢視）" },
+                        content = task.content.ifBlank { "無詳細說明。" },
                         attachments = state.selectedTaskAttachments,
                         isLoading = state.isLoadingTaskDetail,
                         externalUrl = externalUrl,
@@ -561,6 +581,12 @@ fun CourseDetailScreen(
                                     snackbarHostState.showSnackbar(error)
                                 }
                             }
+                        },
+                        secondaryActionLabel = if (task.isIgnored) "取消忽略" else "忽略此項目",
+                        secondaryActionIcon = if (task.isIgnored) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        onSecondaryAction = {
+                            viewModel.setTaskIgnored(task, !task.isIgnored)
+                            viewModel.selectTaskForDetail(null)
                         }
                     )
                 }

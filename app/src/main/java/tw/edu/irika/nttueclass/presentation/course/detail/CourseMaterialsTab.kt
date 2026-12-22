@@ -493,9 +493,9 @@ fun CourseMaterialsTabContent(
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = when {
-                            hasAnyMaterials -> "請嘗試更換關鍵字或取消類型篩選。"
-                            isManualCourse -> "可點擊右下角按鈕手動新增教材或筆記連結。"
-                            else -> "學校 eClass 伺服器可能尚未上傳本門課教材，或可點擊下方同步刷新。"
+                            hasAnyMaterials -> "請更換關鍵字或取消篩選。"
+                            isManualCourse -> "點擊右下角新增連結。"
+                            else -> "尚無教材，可點擊同步重新檢查。"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

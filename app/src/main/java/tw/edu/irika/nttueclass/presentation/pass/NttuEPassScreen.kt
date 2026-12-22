@@ -195,7 +195,7 @@ fun NttuEPassScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "NttuEPass 須與您的臺東大學學籍身分綁定。登入完成後將立即於本畫面自動生成專屬借書條碼與加密憑證。",
+                                    text = "登入後即可顯示專屬條碼",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
@@ -322,7 +322,7 @@ fun NttuEPassScreen(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "適用於圖書館借書與門禁刷卡機",
+                                            text = "圖書館借書與門禁刷卡",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -365,12 +365,6 @@ fun NttuEPassScreen(
                                             fontFamily = FontFamily.Monospace,
                                             letterSpacing = 4.sp
                                         )
-
-                                        Text(
-                                            text = "格式：Code 128 (學號 + 00)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             } else {
@@ -402,18 +396,11 @@ fun NttuEPassScreen(
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "NttuDataPass 動態加密證",
+                                                text = "NttuDataPass",
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
-
-                                        Text(
-                                            text = "NIST P-256 (secp256r1) + AES-256-GCM 混合加密",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center
-                                        )
 
                                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -517,7 +504,7 @@ fun NttuEPassScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "128-bit 專屬 Token",
+                                        text = "專屬 Token",
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -529,7 +516,7 @@ fun NttuEPassScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("前往設定管理 Token")
+                                    Text("管理 Token")
                                 }
                             }
                         }

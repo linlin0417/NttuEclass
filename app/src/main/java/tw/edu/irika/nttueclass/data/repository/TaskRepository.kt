@@ -174,6 +174,12 @@ class TaskRepository @Inject constructor(
         }
     }
 
+    override suspend fun setTaskIgnored(id: String, ignored: Boolean) = withContext(dispatchers.io) {
+        taskDao.setIgnored(id, ignored)
+        runCatching { courseRepositoryProvider.get().updateCourseCounters() }
+        Unit
+    }
+
     private fun mergePreservingDetails(
         incoming: List<TaskItem>,
         existingById: Map<String, TaskEntity>
@@ -189,7 +195,8 @@ class TaskRepository @Inject constructor(
                     } else {
                         entity.attachmentsJson
                     },
-                    url = entity.url.ifBlank { existing.url }
+                    url = entity.url.ifBlank { existing.url },
+                    isIgnored = existing.isIgnored
                 )
             } else {
                 entity

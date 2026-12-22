@@ -17,7 +17,9 @@ class ScreenInitTest {
         // Ensure bottomNavScreens is fully initialized and contains no nulls
         val screens = Screen.bottomNavScreens
         assertNotNull(screens)
-        assertEquals(4, screens.size)
+        assertEquals(5, screens.size)
+        assertEquals(Screen.TaskCalendar, screens[2])
+        assertEquals(true, Screen.isTopLevelRoute(Screen.TaskCalendar.route))
         @Suppress("USELESS_IS_CHECK")
         assertFalse("bottomNavScreens must not contain null elements", (screens as List<*>).any { it == null })
 

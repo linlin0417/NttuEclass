@@ -217,6 +217,27 @@ class DashboardViewModelTest {
     }
 
     @Test
+    fun testIgnoredTasksExcludedFromUrgentAndHasTasks() = runTest {
+        val ignoredUrgentTask = TaskItem(
+            id = "t1", courseId = "c1", courseName = "微積分", title = "忽略的作業",
+            type = TaskType.ASSIGNMENT, dueDateTime = "2026/12/22 23:59",
+            remainingHours = 3, status = TaskStatus.URGENT, isSubmitted = false, isIgnored = true
+        )
+        fakeTaskRepo.tasksFlow.value = listOf(ignoredUrgentTask)
+
+        val viewModel = createViewModel()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        val state = viewModel.uiState.value as DashboardUiState.Success
+        assertFalse(state.hasTasks)
+        assertNull(state.urgentTask)
+
+        job.cancel()
+    }
+
+    @Test
     fun testLatestAnnouncementsTakesFirstTwo() = runTest {
         fakeAnnouncementRepo.announcementsFlow.value = listOf(
             Announcement("a1", "c1", "微積分", "公告1", "2026/10/01", "張教授", "內容1"),

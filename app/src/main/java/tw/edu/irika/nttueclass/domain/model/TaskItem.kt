@@ -36,7 +36,8 @@ data class TaskItem(
     val isSubmitted: Boolean = false,
     val url: String = "",
     val content: String = "",
-    val attachments: List<Attachment> = emptyList()
+    val attachments: List<Attachment> = emptyList(),
+    val isIgnored: Boolean = false
 ) {
     companion object {
         private val ZONE_ID: ZoneId by lazy { ZoneId.systemDefault() }
@@ -69,6 +70,37 @@ data class TaskItem(
                 "$defaultYear$separator$trimmed"
             } else {
                 trimmed
+            }
+        }
+
+        /**
+         * 解析截止時間字串為日期，供繳交日曆分組使用。無期限或無法解析時回傳 null。
+         */
+        fun parseDueDate(
+            dueDateTimeStr: String,
+            defaultYear: Int = LocalDate.now().year,
+            today: LocalDate = LocalDate.now()
+        ): LocalDate? {
+            if (dueDateTimeStr.isBlank()) return null
+            val normalizedStr = normalizeDueDate(dueDateTimeStr, defaultYear)
+            if (normalizedStr.isBlank()) return null
+
+            for (formatter in DATE_WITH_TIME_FORMATTERS) {
+                try {
+                    return LocalDateTime.parse(normalizedStr, formatter).toLocalDate()
+                } catch (_: Exception) {}
+            }
+
+            for (formatter in DATE_ONLY_FORMATTERS) {
+                try {
+                    return LocalDate.parse(normalizedStr, formatter)
+                } catch (_: Exception) {}
+            }
+
+            return when {
+                dueDateTimeStr.contains("今天") -> today
+                dueDateTimeStr.contains("明天") -> today.plusDays(1)
+                else -> null
             }
         }
 

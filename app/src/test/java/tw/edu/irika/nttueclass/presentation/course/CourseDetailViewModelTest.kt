@@ -331,4 +331,33 @@ class CourseDetailViewModelTest {
         assertTrue(viewModel.uiState.value is CourseDetailUiState.Success)
         job.cancel()
     }
+
+    @Test
+    fun testIgnoredTasksExcludedFromActiveCountsAndShownUnderIgnoredFilter() = runTest {
+        val course = Course("101", "CS101", "系統程式", "陳老師", "E101", 3, "115-1")
+        fakeCourseRepo.coursesFlow.value = listOf(course)
+        val t1 = TaskItem("t1", "101", "系統程式", "作業1", TaskType.ASSIGNMENT, "2026/12/25", 40, TaskStatus.WARNING)
+        val t2 = TaskItem("t2", "101", "系統程式", "小考1", TaskType.QUIZ, "2026/12/26", 60, TaskStatus.PENDING, isIgnored = true)
+        fakeTaskRepo.tasksFlow.value = listOf(t1, t2)
+
+        val viewModel = createViewModel("101")
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        runCurrent()
+
+        var state = viewModel.uiState.value as CourseDetailUiState.Success
+        assertEquals(1, state.taskCounts.all)
+        assertEquals(1, state.taskCounts.assignment)
+        assertEquals(0, state.taskCounts.quiz)
+        assertEquals(1, state.taskCounts.ignored)
+        assertEquals(listOf("t1"), state.filteredCourseTasks.map { it.id })
+
+        viewModel.onTaskTypeFilterSelect(4)
+        runCurrent()
+        state = viewModel.uiState.value as CourseDetailUiState.Success
+        assertEquals(listOf("t2"), state.filteredCourseTasks.map { it.id })
+
+        job.cancel()
+    }
 }

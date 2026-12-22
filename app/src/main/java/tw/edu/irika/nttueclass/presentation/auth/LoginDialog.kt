@@ -162,10 +162,10 @@ fun LoginDialog(
                                         if (lockedUntilText != null) {
                                             "帳號暫時鎖定，請於 $lockedUntilText 後再試。"
                                         } else {
-                                            "密碼已達 5 次錯誤，系統防護冷卻 30 分鐘中。"
+                                            "已達 5 次錯誤，請 30 分鐘後再試。"
                                         }
                                     } else {
-                                        "密碼輸入錯誤，目前剩餘 $remainingAttempts 次嘗試機會。"
+                                        "密碼錯誤，剩餘 $remainingAttempts 次機會。"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -245,7 +245,7 @@ fun LoginDialog(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "本機安全憑證由 Android Keystore 加密保護",
+                        text = "密碼僅加密儲存於本機",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
                     )

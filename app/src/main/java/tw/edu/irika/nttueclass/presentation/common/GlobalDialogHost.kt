@@ -62,8 +62,8 @@ fun LogoutDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("已登入學號：${studentId ?: "同學"}") },
-        text = { Text("目前處於已驗證狀態。登出將清除本機加密 Session 並抹除所有課表、課程快取與提醒鬧鐘以維護資訊安全，是否確認？") },
+        title = { Text("登出 $studentId") },
+        text = { Text("登出將清除本機登入資料、快取與提醒。") },
         confirmButton = {
             TextButton(onClick = onConfirm) {
                 Text("確認登出")
@@ -89,7 +89,7 @@ fun AboutDialog(
         text = {
             Column {
                 Text(
-                    text = "專為國立臺東大學師生打造之次世代學園助理，提供課表提醒、作業追蹤、NttuEPass 校園條碼與雙主題體驗。",
+                    text = "國立臺東大學網路學園非官方輔助工具。",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(modifier = Modifier.height(16.dp))

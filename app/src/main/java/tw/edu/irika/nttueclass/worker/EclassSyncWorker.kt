@@ -170,7 +170,7 @@ class EclassSyncWorker @AssistedInject constructor(
             if (notifPrefs.taskAlertEnabled && notifPrefs.taskAlertMilestonesHours.isNotEmpty()) {
                 val tasks = taskDao.getAllTasksList()
                     .map { it.toDomain() }
-                    .filter { !it.isSubmitted }
+                    .filter { !it.isSubmitted && !it.isIgnored }
 
                 for (task in tasks) {
                     val (remainingHours, status) = if (task.dueDateTime.isNotBlank()) {

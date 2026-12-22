@@ -207,7 +207,7 @@ fun CourseInfoTabContent(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "此為手動新增的本機自訂課程，無對應 eClass 網頁版專區與自動同步。",
+                        text = "本機自訂課程，不參與 eClass 同步。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )

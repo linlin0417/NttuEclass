@@ -15,7 +15,7 @@ sealed interface TaskUiState {
         val allTasks: ImmutableList<TaskItem> = persistentListOf(),
         val filteredTasks: ImmutableList<TaskItem> = persistentListOf(),
         val selectedCategory: Int = 0, // 0: 作業, 1: 測驗, 2: 問卷
-        val selectedFilter: Int = 0,   // 0: 全部, 1: 待繳交, 2: 即將截止, 3: 已逾期, 4: 已完成
+        val selectedFilter: Int = 0,   // 0: 全部, 1: 待繳交, 2: 即將截止, 3: 已逾期, 4: 已完成, 5: 已忽略
         val categoryTabs: ImmutableList<String> = persistentListOf(),
         val filterOptions: ImmutableList<String> = persistentListOf(),
         val isCurrentCategoryEmpty: Boolean = true,

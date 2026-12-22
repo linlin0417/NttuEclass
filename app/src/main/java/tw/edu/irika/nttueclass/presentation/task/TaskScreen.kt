@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,6 +36,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
@@ -76,6 +79,7 @@ fun TaskScreen(
     isSyncing: Boolean = false,
     onSync: () -> Unit = {},
     onShowMessage: ((String) -> Unit)? = null,
+    onShowActionMessage: ((message: String, actionLabel: String, onAction: () -> Unit) -> Unit)? = null,
     viewModel: TaskViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -98,6 +102,20 @@ fun TaskScreen(
             when (event) {
                 is TaskEvent.ShowMessage -> {
                     showMessage(event.message)
+                }
+                is TaskEvent.TaskIgnoredChanged -> {
+                    if (event.ignored) {
+                        val msg = "已忽略「${event.task.title}」"
+                        if (onShowActionMessage != null) {
+                            onShowActionMessage(msg, "復原") {
+                                viewModel.setTaskIgnored(event.task, false)
+                            }
+                        } else {
+                            showMessage(msg)
+                        }
+                    } else {
+                        showMessage("已還原「${event.task.title}」")
+                    }
                 }
             }
         }
@@ -248,23 +266,14 @@ fun TaskScreen(
                                 Text(
                                     text = if (state.isCurrentCategoryEmpty) {
                                         "目前尚無${state.categoryName}"
+                                    } else if (state.selectedFilter == 5) {
+                                        "沒有已忽略的${state.categoryName}"
                                     } else {
-                                        "太棒了！本分類目前沒有待辦事項"
+                                        "目前沒有符合的${state.categoryName}"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = if (state.isCurrentCategoryEmpty) {
-                                        "請點擊下方按鈕同步臺東大學最新${state.categoryName}。"
-                                    } else {
-                                        "所選篩選條件下目前無${state.categoryName}項目。"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center
                                 )
                                 if (state.isCurrentCategoryEmpty) {
                                     Spacer(modifier = Modifier.height(20.dp))
@@ -298,7 +307,8 @@ fun TaskScreen(
                                 TaskCard(
                                     task = task,
                                     isDark = isDark,
-                                    onClick = { viewModel.openTaskDetail(task) }
+                                    onClick = { viewModel.openTaskDetail(task) },
+                                    onToggleIgnore = { viewModel.setTaskIgnored(task, !task.isIgnored) }
                                 )
                             }
                         }
@@ -314,6 +324,7 @@ fun TaskScreen(
                     TaskType.QUIZ, TaskType.EXAM -> "測驗"
                 }
                 val statusText = when {
+                    task.isIgnored -> "已忽略"
                     task.isSubmitted -> "已繳交"
                     task.status == TaskStatus.OVERDUE -> "未繳交 (已逾期)"
                     else -> "未繳交"
@@ -342,7 +353,7 @@ fun TaskScreen(
                 ItemDetailSheet(
                     title = task.title,
                     subtitle = subtitle,
-                    content = task.content.ifBlank { "（尚無詳細說明，可點擊下方按鈕至 eClass 檢視）" },
+                    content = task.content.ifBlank { "無詳細說明。" },
                     attachments = state.selectedTaskAttachments,
                     isLoading = state.isLoadingTaskDetail,
                     externalUrl = targetUrl,
@@ -358,7 +369,13 @@ fun TaskScreen(
                     } else {
                         null
                     },
-                    courseButtonLabel = "前往課程專區"
+                    courseButtonLabel = "前往課程專區",
+                    secondaryActionLabel = if (task.isIgnored) "取消忽略" else "忽略此項目",
+                    secondaryActionIcon = if (task.isIgnored) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    onSecondaryAction = {
+                        viewModel.setTaskIgnored(task, !task.isIgnored)
+                        viewModel.selectTaskForDetail(null)
+                    }
                 )
             }
         }
@@ -370,22 +387,25 @@ private fun TaskCard(
     task: TaskItem,
     isDark: Boolean,
     onClick: () -> Unit,
+    onToggleIgnore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val statusColor = when (task.status) {
-        TaskStatus.OVERDUE -> if (isDark) Color(0xFFEF4444) else MaterialTheme.colorScheme.error
-        TaskStatus.URGENT -> if (isDark) Color(0xFFF87171) else StatusUrgent
-        TaskStatus.WARNING -> if (isDark) Color(0xFFFBBF24) else StatusWarning
-        TaskStatus.COMPLETED -> if (isDark) Color(0xFF34D399) else StatusSuccess
-        TaskStatus.PENDING -> MaterialTheme.colorScheme.outline
+    val statusColor = when {
+        task.isIgnored -> MaterialTheme.colorScheme.outline
+        task.status == TaskStatus.OVERDUE -> if (isDark) Color(0xFFEF4444) else MaterialTheme.colorScheme.error
+        task.status == TaskStatus.URGENT -> if (isDark) Color(0xFFF87171) else StatusUrgent
+        task.status == TaskStatus.WARNING -> if (isDark) Color(0xFFFBBF24) else StatusWarning
+        task.status == TaskStatus.COMPLETED -> if (isDark) Color(0xFF34D399) else StatusSuccess
+        else -> MaterialTheme.colorScheme.outline
     }
 
-    val statusLabel = when (task.status) {
-        TaskStatus.OVERDUE -> "已逾期"
-        TaskStatus.URGENT -> if (task.remainingHours > 0) "倒數 ${task.remainingHours} 小時" else "即將截止"
-        TaskStatus.WARNING -> if (task.remainingHours > 0) "剩 ${task.remainingHours / 24} 天截止" else "注意截止"
-        TaskStatus.COMPLETED -> task.score?.let { "已評分 · $it" } ?: "已繳交"
-        TaskStatus.PENDING -> "進行中"
+    val statusLabel = when {
+        task.isIgnored -> "已忽略"
+        task.status == TaskStatus.OVERDUE -> "已逾期"
+        task.status == TaskStatus.URGENT -> if (task.remainingHours > 0) "倒數 ${task.remainingHours} 小時" else "即將截止"
+        task.status == TaskStatus.WARNING -> if (task.remainingHours > 0) "剩 ${task.remainingHours / 24} 天截止" else "注意截止"
+        task.status == TaskStatus.COMPLETED -> task.score?.let { "已評分 · $it" } ?: "已繳交"
+        else -> "進行中"
     }
 
     val typeTag = when (task.type) {
@@ -492,8 +512,8 @@ private fun TaskCard(
                     )
                 }
 
-                if (task.isSubmitted) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (task.isSubmitted && !task.isIgnored) {
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
@@ -506,6 +526,18 @@ private fun TaskCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = StatusSuccess
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    IconButton(
+                        onClick = onToggleIgnore,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (task.isIgnored) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            contentDescription = if (task.isIgnored) "取消忽略" else "忽略此項目",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

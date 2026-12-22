@@ -30,6 +30,7 @@ import javax.inject.Inject
 
 sealed interface TaskEvent {
     data class ShowMessage(val message: String) : TaskEvent
+    data class TaskIgnoredChanged(val task: TaskItem, val ignored: Boolean) : TaskEvent
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -73,38 +74,55 @@ class TaskViewModel @Inject constructor(
                 taskRepository.getTasksStream(),
                 controlsFlow
             ) { tasks, controls ->
-                val assignmentTasks = ArrayList<TaskItem>()
-                val quizTasks = ArrayList<TaskItem>()
-                val surveyTasks = ArrayList<TaskItem>()
+                val activeAssignments = ArrayList<TaskItem>()
+                val activeQuizzes = ArrayList<TaskItem>()
+                val activeSurveys = ArrayList<TaskItem>()
+                val ignoredAssignments = ArrayList<TaskItem>()
+                val ignoredQuizzes = ArrayList<TaskItem>()
+                val ignoredSurveys = ArrayList<TaskItem>()
 
                 for (task in tasks) {
-                    when (task.type) {
-                        TaskType.ASSIGNMENT -> assignmentTasks.add(task)
-                        TaskType.QUIZ, TaskType.EXAM -> quizTasks.add(task)
-                        TaskType.QUESTIONNAIRE -> surveyTasks.add(task)
+                    if (task.isIgnored) {
+                        when (task.type) {
+                            TaskType.ASSIGNMENT -> ignoredAssignments.add(task)
+                            TaskType.QUIZ, TaskType.EXAM -> ignoredQuizzes.add(task)
+                            TaskType.QUESTIONNAIRE -> ignoredSurveys.add(task)
+                        }
+                    } else {
+                        when (task.type) {
+                            TaskType.ASSIGNMENT -> activeAssignments.add(task)
+                            TaskType.QUIZ, TaskType.EXAM -> activeQuizzes.add(task)
+                            TaskType.QUESTIONNAIRE -> activeSurveys.add(task)
+                        }
                     }
                 }
 
                 val categoryTabs = listOf(
-                    "作業 (${assignmentTasks.size})",
-                    "測驗 (${quizTasks.size})",
-                    "問卷 (${surveyTasks.size})"
+                    "作業 (${activeAssignments.size})",
+                    "測驗 (${activeQuizzes.size})",
+                    "問卷 (${activeSurveys.size})"
                 ).toImmutableList()
 
-                val currentCategoryTasks = when (controls.selectedCategory) {
-                    0 -> assignmentTasks
-                    1 -> quizTasks
-                    2 -> surveyTasks
-                    else -> assignmentTasks
+                val activeCurrentCategory = when (controls.selectedCategory) {
+                    0 -> activeAssignments
+                    1 -> activeQuizzes
+                    2 -> activeSurveys
+                    else -> activeAssignments
+                }
+                val ignoredCurrentCategory = when (controls.selectedCategory) {
+                    0 -> ignoredAssignments
+                    1 -> ignoredQuizzes
+                    2 -> ignoredSurveys
+                    else -> ignoredAssignments
                 }
 
                 var pendingCount = 0
                 var urgentCount = 0
                 var overdueCount = 0
                 var completedCount = 0
-                val filteredTasks = ArrayList<TaskItem>(currentCategoryTasks.size)
+                val filteredTasks = ArrayList<TaskItem>()
 
-                for (task in currentCategoryTasks) {
+                for (task in activeCurrentCategory) {
                     val isPending = !task.isSubmitted && task.status != TaskStatus.OVERDUE
                     val isUrgent = !task.isSubmitted &&
                         (task.status == TaskStatus.URGENT || task.status == TaskStatus.WARNING)
@@ -121,6 +139,7 @@ class TaskViewModel @Inject constructor(
                         2 -> isUrgent
                         3 -> isOverdue
                         4 -> isCompleted
+                        5 -> false
                         else -> true
                     }
                     if (matchesFilter) {
@@ -128,12 +147,17 @@ class TaskViewModel @Inject constructor(
                     }
                 }
 
+                if (controls.selectedFilter == 5) {
+                    filteredTasks.addAll(ignoredCurrentCategory)
+                }
+
                 val filterOptions = listOf(
-                    "全部 (${currentCategoryTasks.size})",
+                    "全部 (${activeCurrentCategory.size})",
                     "待繳交 ($pendingCount)",
                     "即將截止 ($urgentCount)",
                     "已逾期 ($overdueCount)",
-                    "已完成 ($completedCount)"
+                    "已完成 ($completedCount)",
+                    "已忽略 (${ignoredCurrentCategory.size})"
                 ).toImmutableList()
 
                 val categoryName = when (controls.selectedCategory) {
@@ -150,7 +174,7 @@ class TaskViewModel @Inject constructor(
                     selectedFilter = controls.selectedFilter,
                     categoryTabs = categoryTabs,
                     filterOptions = filterOptions,
-                    isCurrentCategoryEmpty = currentCategoryTasks.isEmpty(),
+                    isCurrentCategoryEmpty = activeCurrentCategory.isEmpty() && ignoredCurrentCategory.isEmpty(),
                     categoryName = categoryName,
                     selectedTaskForDetail = controls.selectedTaskForDetail,
                     selectedTaskAttachments = (controls.selectedTaskForDetail?.attachments ?: emptyList()).toImmutableList(),
@@ -178,7 +202,23 @@ class TaskViewModel @Inject constructor(
     }
 
     fun onFilterSelect(filter: Int) {
-        _selectedFilter.value = filter.coerceIn(0, 4)
+        _selectedFilter.value = filter.coerceIn(0, 5)
+    }
+
+    fun setTaskIgnored(task: TaskItem, ignored: Boolean) {
+        viewModelScope.launch {
+            try {
+                taskRepository.setTaskIgnored(task.id, ignored)
+                if (_selectedTaskForDetail.value?.id == task.id) {
+                    _selectedTaskForDetail.value = _selectedTaskForDetail.value?.copy(isIgnored = ignored)
+                }
+                _events.send(TaskEvent.TaskIgnoredChanged(task, ignored))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _events.send(TaskEvent.ShowMessage(e.message ?: "更新失敗"))
+            }
+        }
     }
 
     fun selectTaskForDetail(task: TaskItem?) {

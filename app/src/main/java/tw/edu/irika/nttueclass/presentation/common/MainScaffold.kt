@@ -62,6 +62,7 @@ import tw.edu.irika.nttueclass.notification.NotificationHelper
 import tw.edu.irika.nttueclass.presentation.auth.AuthUiState
 import tw.edu.irika.nttueclass.presentation.auth.AuthViewModel
 import tw.edu.irika.nttueclass.presentation.auth.SyncUiEvent
+import tw.edu.irika.nttueclass.presentation.calendar.TaskCalendarContent
 import tw.edu.irika.nttueclass.presentation.course.CourseScreen
 import tw.edu.irika.nttueclass.presentation.course.detail.CourseDetailScreen
 import tw.edu.irika.nttueclass.presentation.dashboard.DashboardScreen
@@ -111,6 +112,20 @@ fun MainScaffold(
                     message = message,
                     duration = SnackbarDuration.Short
                 )
+            }
+        }
+    }
+    val showSnackbarWithAction: (String, String, () -> Unit) -> Unit = remember(snackbarHostState, coroutineScope) {
+        { message, actionLabel, onAction ->
+            coroutineScope.launch {
+                val result = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = actionLabel,
+                    duration = SnackbarDuration.Long
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    onAction()
+                }
             }
         }
     }
@@ -193,6 +208,7 @@ fun MainScaffold(
         { route, coursesTab ->
             val normalizedRoute = when {
                 route == Screen.Timetable.route -> Screen.Timetable.route
+                route == Screen.TaskCalendar.route -> Screen.TaskCalendar.route
                 route == Screen.Tasks.route -> Screen.Tasks.route
                 route.startsWith(Screen.Courses.route) -> Screen.Courses.route
                 else -> Screen.Dashboard.route
@@ -224,6 +240,9 @@ fun MainScaffold(
                 launchSingleTop = true
             }
         }
+    }
+    val onOpenTaskCalendar: () -> Unit = remember(selectTopLevelTab) {
+        { selectTopLevelTab(Screen.TaskCalendar.route, null) }
     }
     val onOpenSettings: () -> Unit = remember(navController) {
         {
@@ -363,11 +382,13 @@ fun MainScaffold(
                         onNavigateToCourseDetailWithTab = onNavigateToCourseDetailWithTab,
                         onOpenPass = onOpenPass,
                         onOpenSettings = onOpenSettings,
+                        onOpenTaskCalendar = onOpenTaskCalendar,
                         onNavigateToDonation = onNavigateToDonation,
                         onOpenLogin = onOpenLogin,
                         onOpenLogout = onOpenLogout,
                         triggerSync = triggerSync,
                         showSnackbar = showSnackbar,
+                        showSnackbarWithAction = showSnackbarWithAction,
                         modifier = bodyModifier
                     )
                 }
@@ -424,6 +445,7 @@ private fun MainTopChrome(
     val currentScreen = remember(selectedTabRoute) {
         when (selectedTabRoute) {
             Screen.Timetable.route -> Screen.Timetable
+            Screen.TaskCalendar.route -> Screen.TaskCalendar
             Screen.Courses.route -> Screen.Courses
             Screen.Tasks.route -> Screen.Tasks
             else -> Screen.Dashboard
@@ -516,11 +538,13 @@ private fun MainNavHost(
     onNavigateToCourseDetailWithTab: (String, Int) -> Unit,
     onOpenPass: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenTaskCalendar: () -> Unit,
     onNavigateToDonation: () -> Unit,
     onOpenLogin: () -> Unit,
     onOpenLogout: () -> Unit,
     triggerSync: () -> Unit,
     showSnackbar: (String) -> Unit,
+    showSnackbarWithAction: (String, String, () -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     NavHost(
@@ -552,9 +576,11 @@ private fun MainNavHost(
                 onNavigateToCourseDetail = onNavigateToCourseDetail,
                 onNavigateToCourseDetailWithTab = onNavigateToCourseDetailWithTab,
                 onOpenPass = onOpenPass,
+                onOpenTaskCalendar = onOpenTaskCalendar,
                 onOpenLogin = onOpenLogin,
                 triggerSync = triggerSync,
-                showSnackbar = showSnackbar
+                showSnackbar = showSnackbar,
+                showSnackbarWithAction = showSnackbarWithAction
             )
         }
         composable(
@@ -637,9 +663,11 @@ private fun TopLevelTabsHost(
     onNavigateToCourseDetail: (String) -> Unit,
     onNavigateToCourseDetailWithTab: (String, Int) -> Unit,
     onOpenPass: () -> Unit,
+    onOpenTaskCalendar: () -> Unit,
     onOpenLogin: () -> Unit,
     triggerSync: () -> Unit,
-    showSnackbar: (String) -> Unit
+    showSnackbar: (String) -> Unit,
+    showSnackbarWithAction: (String, String, () -> Unit) -> Unit
 ) {
     val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
     val mountedTabs = remember { mutableStateListOf(Screen.Dashboard.route) }
@@ -661,6 +689,7 @@ private fun TopLevelTabsHost(
                                 onNavigateToTasks = onNavigateToTasks,
                                 onNavigateToCourses = onNavigateToCourses,
                                 onNavigateToPass = onOpenPass,
+                                onNavigateToTaskCalendar = onOpenTaskCalendar,
                                 onOpenLogin = onOpenLogin,
                                 isSyncing = isSyncing,
                                 onSync = triggerSync
@@ -672,6 +701,15 @@ private fun TopLevelTabsHost(
                                 isSyncing = isSyncing,
                                 onSync = triggerSync,
                                 onShowMessage = showSnackbar
+                            )
+                        }
+                        Screen.TaskCalendar.route -> {
+                            TaskCalendarContent(
+                                onNavigateToCourseDetail = onNavigateToCourseDetail,
+                                isSyncing = isSyncing,
+                                onSync = triggerSync,
+                                onShowMessage = showSnackbar,
+                                onShowActionMessage = showSnackbarWithAction
                             )
                         }
                         Screen.Courses.route -> {
@@ -688,7 +726,8 @@ private fun TopLevelTabsHost(
                                 onNavigateToCourseDetail = onNavigateToCourseDetail,
                                 isSyncing = isSyncing,
                                 onSync = triggerSync,
-                                onShowMessage = showSnackbar
+                                onShowMessage = showSnackbar,
+                                onShowActionMessage = showSnackbarWithAction
                             )
                         }
                     }

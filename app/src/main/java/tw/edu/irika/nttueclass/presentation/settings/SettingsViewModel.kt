@@ -274,7 +274,7 @@ class SettingsViewModel(
         val trimmed = _tokenInput.value.trim()
         _savedToken.value = trimmed
         _tokenInput.value = trimmed
-        _events.tryEmit("已儲存 128-bit 專屬 Token")
+        _events.tryEmit("已儲存專屬 Token")
         viewModelScope.launch(dispatchers.io) {
             storage.saveSpecialToken(trimmed)
         }
@@ -283,7 +283,7 @@ class SettingsViewModel(
     fun clearToken() {
         _savedToken.value = ""
         _tokenInput.value = ""
-        _events.tryEmit("已清除 Token 並還原預設佔位符")
+        _events.tryEmit("已清除 Token")
         viewModelScope.launch(dispatchers.io) {
             storage.saveSpecialToken("")
         }

@@ -38,6 +38,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,7 +58,10 @@ fun ItemDetailSheet(
     onDismiss: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onNavigateToCourse: (() -> Unit)? = null,
-    courseButtonLabel: String = "前往課程專區"
+    courseButtonLabel: String = "前往課程專區",
+    secondaryActionLabel: String? = null,
+    secondaryActionIcon: ImageVector? = null,
+    onSecondaryAction: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -138,7 +142,7 @@ fun ItemDetailSheet(
                     }
                 } else {
                     Text(
-                        text = content.ifBlank { "目前沒有詳細內容說明。" },
+                        text = content.ifBlank { "無詳細說明。" },
                         style = MaterialTheme.typography.bodyMedium,
                         lineHeight = MaterialTheme.typography.bodyMedium.lineHeight * 1.25f,
                         color = if (content.isBlank()) {
@@ -198,8 +202,32 @@ fun ItemDetailSheet(
 
             // Footer actions
             val hasExternalUrl = !externalUrl.isNullOrBlank()
+            val secondaryAction = onSecondaryAction
+            val hasSecondaryAction = secondaryAction != null && !secondaryActionLabel.isNullOrBlank()
+            if (hasSecondaryAction && secondaryAction != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = secondaryAction,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    if (secondaryActionIcon != null) {
+                        Icon(
+                            imageVector = secondaryActionIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = secondaryActionLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
             if (hasExternalUrl || onNavigateToCourse != null) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(if (hasSecondaryAction) 8.dp else 16.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)

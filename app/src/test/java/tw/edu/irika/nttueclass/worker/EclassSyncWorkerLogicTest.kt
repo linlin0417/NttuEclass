@@ -302,4 +302,32 @@ class EclassSyncWorkerLogicTest {
         assertEquals("t_due", h.taskAlerts.single().first.id)
         assertEquals(24, h.taskAlerts.single().second)
     }
+
+    @Test
+    fun taskAlertSkipsIgnoredTasks() = runTest {
+        val h = Harness()
+        h.tasks.add(
+            TaskEntity(
+                id = "t_ignored",
+                courseId = "c1",
+                courseName = "演算法",
+                title = "Ignored Lab",
+                type = "ASSIGNMENT",
+                dueDateTime = "",
+                remainingHours = 10L,
+                status = "URGENT",
+                score = null,
+                isSubmitted = false,
+                isIgnored = true
+            )
+        )
+
+        val prefs = NotificationPreferences(
+            taskAlertEnabled = true,
+            taskAlertMilestonesHours = setOf(24, 3)
+        )
+        h.run(notifPrefs = prefs)
+
+        assertTrue(h.taskAlerts.isEmpty())
+    }
 }

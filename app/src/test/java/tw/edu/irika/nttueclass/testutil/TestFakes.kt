@@ -193,6 +193,11 @@ class FakeTaskRepository : ITaskRepository {
         val matching = tasksFlow.value.filter { it.courseId == courseId || it.courseName == courseName }
         return Result.success(matching)
     }
+
+    override suspend fun setTaskIgnored(id: String, ignored: Boolean) {
+        if (shouldThrowError) throw IOException("Failed to update ignored state")
+        tasksFlow.value = tasksFlow.value.map { if (it.id == id) it.copy(isIgnored = ignored) else it }
+    }
 }
 
 class FakeAnnouncementRepository : IAnnouncementRepository {

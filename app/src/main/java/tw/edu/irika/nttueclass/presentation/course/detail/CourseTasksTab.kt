@@ -22,12 +22,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Assignment
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +64,7 @@ fun CourseTasksTabContent(
     selectedTypeFilter: Int,
     onTypeFilterSelect: (Int) -> Unit,
     onSelectTask: (TaskItem) -> Unit,
+    onToggleIgnoreTask: (TaskItem) -> Unit = {},
     onSync: () -> Unit,
     isManualCourse: Boolean = false,
     modifier: Modifier = Modifier
@@ -70,7 +74,8 @@ fun CourseTasksTabContent(
             "全部 (${taskCounts.all})",
             "作業 (${taskCounts.assignment})",
             "測驗 (${taskCounts.quiz})",
-            "問卷 (${taskCounts.questionnaire})"
+            "問卷 (${taskCounts.questionnaire})",
+            "已忽略 (${taskCounts.ignored})"
         )
     }
 
@@ -121,11 +126,17 @@ fun CourseTasksTabContent(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = if (taskCounts.all == 0) "本門課程目前尚無作業或測驗" else "本分類目前無項目",
+                        text = if ((taskCounts.all + taskCounts.ignored) == 0) {
+                            "尚無作業或測驗"
+                        } else if (selectedTypeFilter == 4) {
+                            "沒有已忽略項目"
+                        } else {
+                            "本分類目前無項目"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (!isManualCourse && taskCounts.all == 0) {
+                    if (!isManualCourse && (taskCounts.all + taskCounts.ignored) == 0) {
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(
                             onClick = onSync,
@@ -154,6 +165,7 @@ fun CourseTasksTabContent(
                     contentType = { "course_task" }
                 ) { task ->
                     val statusLabel = when {
+                        task.isIgnored -> "已忽略"
                         task.isSubmitted -> task.score?.let { "已評分 · $it" } ?: "已繳交"
                         task.status == TaskStatus.OVERDUE -> "已逾期"
                         task.status == TaskStatus.URGENT -> if (task.remainingHours > 0) "倒數 ${task.remainingHours}h" else "即將截止"
@@ -161,6 +173,7 @@ fun CourseTasksTabContent(
                         else -> "待繳交"
                     }
                     val statusColor = when {
+                        task.isIgnored -> MaterialTheme.colorScheme.outline
                         task.isSubmitted -> StatusSuccess
                         task.status == TaskStatus.OVERDUE -> MaterialTheme.colorScheme.error
                         task.status == TaskStatus.URGENT -> StatusUrgent
@@ -218,17 +231,30 @@ fun CourseTasksTabContent(
                                 )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = statusColor.copy(alpha = 0.15f),
-                                shape = STATUS_BADGE_SHAPE
-                            ) {
-                                Text(
-                                    text = statusLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusColor,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    color = statusColor.copy(alpha = 0.15f),
+                                    shape = STATUS_BADGE_SHAPE
+                                ) {
+                                    Text(
+                                        text = statusLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = statusColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onToggleIgnoreTask(task) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (task.isIgnored) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = if (task.isIgnored) "取消忽略" else "忽略此項目",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

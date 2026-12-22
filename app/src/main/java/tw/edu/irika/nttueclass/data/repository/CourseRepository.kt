@@ -244,12 +244,13 @@ class CourseRepository @Inject constructor(
                     }
                 } else 0
 
-            val pendingCount = idMatchedTasks.count { !it.isSubmitted } +
+            val pendingCount = idMatchedTasks.count { !it.isSubmitted && !it.isIgnored } +
                 if (courseName.isNotBlank()) {
                     tasks.count { task ->
                         val taskName = task.courseName.trim()
                         task.courseId != course.id &&
                             !task.isSubmitted &&
+                            !task.isIgnored &&
                             taskName.isNotBlank() &&
                             (taskName.contains(courseName) || courseName.contains(taskName))
                     }

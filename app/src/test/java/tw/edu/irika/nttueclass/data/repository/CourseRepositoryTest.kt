@@ -166,4 +166,63 @@ class CourseRepositoryTest {
         repo.deleteCourse("c2")
         assertEquals(0, courses.size)
     }
+
+    @Test
+    fun testUpdateCourseCountersExcludesIgnoredTasks() = runTest {
+        val courses = mutableListOf(
+            CourseEntity("101", "CS101", "演算法", "陳教授", "R301", 3, "115-1")
+        )
+        val tasks = listOf(
+            tw.edu.irika.nttueclass.data.local.db.entity.TaskEntity(
+                id = "t1", courseId = "101", courseName = "演算法", title = "未忽略待繳",
+                type = "ASSIGNMENT", dueDateTime = "2026/12/25 23:59",
+                remainingHours = 48L, status = "WARNING", score = null, isSubmitted = false, isIgnored = false
+            ),
+            tw.edu.irika.nttueclass.data.local.db.entity.TaskEntity(
+                id = "t2", courseId = "101", courseName = "演算法", title = "已忽略待繳",
+                type = "ASSIGNMENT", dueDateTime = "2026/12/24 23:59",
+                remainingHours = 24L, status = "URGENT", score = null, isSubmitted = false, isIgnored = true
+            ),
+            tw.edu.irika.nttueclass.data.local.db.entity.TaskEntity(
+                id = "t3", courseId = "101", courseName = "演算法", title = "已繳交",
+                type = "ASSIGNMENT", dueDateTime = "2026/12/20 23:59",
+                remainingHours = 0L, status = "COMPLETED", score = "95", isSubmitted = true, isIgnored = false
+            )
+        )
+        val courseDao = Proxy.newProxyInstance(
+            CourseDao::class.java.classLoader,
+            arrayOf(CourseDao::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "getAllCoursesList" -> courses.toList()
+                "insertAll" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val list = args[0] as List<CourseEntity>
+                    courses.clear()
+                    courses.addAll(list)
+                    Unit
+                }
+                else -> null
+            }
+        } as CourseDao
+        val taskDao = Proxy.newProxyInstance(
+            TaskDao::class.java.classLoader,
+            arrayOf(TaskDao::class.java)
+        ) { _, method, _ ->
+            if (method.name == "getAllTasksList") tasks else null
+        } as TaskDao
+
+        val repo = CourseRepository(
+            courseDao = courseDao,
+            timetableDao = createFakeTimetableDao(),
+            announcementDao = createFakeAnnouncementDao(),
+            taskDao = taskDao,
+            sessionManager = createSessionManager(),
+            storage = fakeStorage,
+            dispatchers = TestDispatcherProvider()
+        )
+
+        repo.updateCourseCounters()
+        assertEquals(1, courses[0].pendingTasksCount)
+    }
 }

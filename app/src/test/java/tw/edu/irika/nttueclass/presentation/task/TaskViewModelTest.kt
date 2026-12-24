@@ -53,7 +53,7 @@ class TaskViewModelTest {
 
         assertTrue(viewModel.uiState.value is TaskUiState.Success)
         var state = viewModel.uiState.value as TaskUiState.Success
-        assertEquals(listOf("作業 (1)", "測驗 (2)", "問卷 (1)"), state.categoryTabs)
+        assertEquals(listOf("作業 (1)", "測驗 (1)", "考試 (1)", "問卷 (1)"), state.categoryTabs)
         assertEquals(0, state.selectedCategory)
         assertEquals("作業", state.categoryName)
         assertEquals(1, state.filteredTasks.size)
@@ -64,12 +64,21 @@ class TaskViewModelTest {
         state = viewModel.uiState.value as TaskUiState.Success
         assertEquals(1, state.selectedCategory)
         assertEquals("測驗", state.categoryName)
-        assertEquals(2, state.filteredTasks.size) // quiz + exam
+        assertEquals(1, state.filteredTasks.size)
+        assertEquals("期中小考", state.filteredTasks[0].title)
 
         viewModel.onCategorySelect(2)
         runCurrent()
         state = viewModel.uiState.value as TaskUiState.Success
         assertEquals(2, state.selectedCategory)
+        assertEquals("考試", state.categoryName)
+        assertEquals(1, state.filteredTasks.size)
+        assertEquals("期末大考", state.filteredTasks[0].title)
+
+        viewModel.onCategorySelect(3)
+        runCurrent()
+        state = viewModel.uiState.value as TaskUiState.Success
+        assertEquals(3, state.selectedCategory)
         assertEquals("問卷", state.categoryName)
         assertEquals(1, state.filteredTasks.size) // survey
 
@@ -209,7 +218,7 @@ class TaskViewModelTest {
         runCurrent()
 
         var state = viewModel.uiState.value as TaskUiState.Success
-        assertEquals(listOf("作業 (1)", "測驗 (0)", "問卷 (0)"), state.categoryTabs)
+        assertEquals(listOf("作業 (1)", "測驗 (0)", "考試 (0)", "問卷 (0)"), state.categoryTabs)
         assertEquals(
             listOf("全部 (1)", "待繳交 (1)", "即將截止 (0)", "已逾期 (0)", "已完成 (0)", "已忽略 (1)"),
             state.filterOptions
@@ -224,8 +233,39 @@ class TaskViewModelTest {
         viewModel.setTaskIgnored(activeTask.copy(isIgnored = true), false)
         runCurrent()
         state = viewModel.uiState.value as TaskUiState.Success
-        assertEquals(listOf("作業 (2)", "測驗 (0)", "問卷 (0)"), state.categoryTabs)
+        assertEquals(listOf("作業 (2)", "測驗 (0)", "考試 (0)", "問卷 (0)"), state.categoryTabs)
         assertTrue(state.filteredTasks.isEmpty())
+
+        job.cancel()
+    }
+
+    @Test
+    fun testExamTabUsesUpcomingAndPastFilters() = runTest {
+        val upcomingExam = TaskItem("e1", "c1", "演算法", "期末考", TaskType.EXAM, "2027-01-10", 300, TaskStatus.PENDING, isManual = true)
+        val pastExam = TaskItem("e2", "c1", "演算法", "期中考", TaskType.EXAM, "2025-11-10", -1000, TaskStatus.OVERDUE, isManual = true)
+        fakeTaskRepo.tasksFlow.value = listOf(upcomingExam, pastExam)
+
+        val viewModel = createViewModel()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        runCurrent()
+
+        viewModel.onCategorySelect(2)
+        runCurrent()
+        var state = viewModel.uiState.value as TaskUiState.Success
+        assertEquals(listOf("全部 (2)", "即將考試 (1)", "已結束 (1)", "已忽略 (0)"), state.filterOptions)
+        assertEquals(3, state.ignoredFilterIndex)
+
+        viewModel.onFilterSelect(1)
+        runCurrent()
+        state = viewModel.uiState.value as TaskUiState.Success
+        assertEquals(listOf("e1"), state.filteredTasks.map { it.id })
+
+        viewModel.onFilterSelect(2)
+        runCurrent()
+        state = viewModel.uiState.value as TaskUiState.Success
+        assertEquals(listOf("e2"), state.filteredTasks.map { it.id })
 
         job.cancel()
     }

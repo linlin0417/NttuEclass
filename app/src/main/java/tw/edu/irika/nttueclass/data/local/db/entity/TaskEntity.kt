@@ -30,7 +30,12 @@ data class TaskEntity(
     val content: String = "",
     val attachmentsJson: String = "[]",
     val updatedAt: Long = System.currentTimeMillis(),
-    val isIgnored: Boolean = false
+    val isIgnored: Boolean = false,
+    val isManual: Boolean = false,
+    val startTime: String = "",
+    val endTime: String = "",
+    val location: String = "",
+    val reminderOffsetsCsv: String = ""
 ) {
     fun toDomain(): TaskItem {
         val (dynHours, dynStatus) = if (dueDateTime.isNotBlank()) {
@@ -55,7 +60,12 @@ data class TaskEntity(
             url = url,
             content = content,
             attachments = decodeAttachments(attachmentsJson),
-            isIgnored = isIgnored
+            isIgnored = isIgnored,
+            isManual = isManual,
+            startTime = startTime,
+            endTime = endTime,
+            location = location,
+            reminderOffsetsMinutes = TaskItem.decodeReminderOffsets(reminderOffsetsCsv)
         )
     }
 
@@ -74,7 +84,12 @@ data class TaskEntity(
             url = domain.url,
             content = domain.content,
             attachmentsJson = encodeAttachments(domain.attachments),
-            isIgnored = domain.isIgnored
+            isIgnored = domain.isIgnored,
+            isManual = domain.isManual,
+            startTime = domain.startTime,
+            endTime = domain.endTime,
+            location = domain.location,
+            reminderOffsetsCsv = TaskItem.encodeReminderOffsets(domain.reminderOffsetsMinutes)
         )
     }
 }

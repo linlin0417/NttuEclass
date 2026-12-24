@@ -52,11 +52,33 @@ class TaskRepositoryTest {
                     }
                     Unit
                 }
+                "upsertTask" -> {
+                    val entity = args[0] as TaskEntity
+                    val idx = tasks.indexOfFirst { it.id == entity.id }
+                    if (idx >= 0) tasks[idx] = entity else tasks.add(entity)
+                    Unit
+                }
+                "getById" -> {
+                    val id = args[0] as String
+                    tasks.firstOrNull { it.id == id }
+                }
+                "getManualTasksList" -> tasks.filter { it.isManual }
+                "deleteById" -> {
+                    val id = args[0] as String
+                    tasks.removeAll { it.id == id }
+                    Unit
+                }
+                "deleteSyncedOnly" -> {
+                    tasks.removeAll { !it.isManual }
+                    Unit
+                }
                 "insertAll" -> {
                     @Suppress("UNCHECKED_CAST")
                     val list = args[0] as List<TaskEntity>
-                    tasks.clear()
-                    tasks.addAll(list)
+                    list.forEach { entity ->
+                        val idx = tasks.indexOfFirst { it.id == entity.id }
+                        if (idx >= 0) tasks[idx] = entity else tasks.add(entity)
+                    }
                     Unit
                 }
                 "deleteAll" -> {
@@ -259,5 +281,71 @@ class TaskRepositoryTest {
         assertTrue(ok)
         val merged = taskEntities.firstOrNull { it.id == "101_ASSIGNMENT_55" }
         assertTrue(merged != null && merged.isIgnored)
+    }
+
+    @Test
+    fun testManualExamsVisibleWhenLoggedOutAndPreservedDuringSync() = runTest {
+        val taskEntities = mutableListOf<TaskEntity>()
+        val syncedCourses = listOf(CourseEntity("101", "CS101", "演算法", "陳老師", "R101", 3, "115-1"))
+        val html = """
+            <table class="table">
+              <thead><tr><th>名稱</th><th>截止期限</th><th>繳交狀態</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td><a href="/course/homework/99">遠端作業</a></td>
+                  <td>2026/12/28 23:59</td>
+                  <td>未繳交</td>
+                </tr>
+              </tbody>
+            </table>
+        """.trimIndent()
+        val sessionManager = tw.edu.irika.nttueclass.testutil.FakeSessionManager(
+            storage = fakeStorage,
+            htmlToReturn = html
+        )
+        val repo = TaskRepository(
+            taskDao = createFakeTaskDao(taskEntities),
+            courseDao = createFakeCourseDao(syncedCourses),
+            sessionManager = sessionManager,
+            storage = fakeStorage,
+            courseRepositoryProvider = Provider { fakeCourseRepo },
+            dispatchers = TestDispatcherProvider()
+        )
+
+        // Add manual exam while logged out
+        repo.upsertManualExam(
+            tw.edu.irika.nttueclass.domain.model.TaskItem(
+                id = "",
+                courseId = "101",
+                courseName = "演算法",
+                title = "期中考",
+                type = tw.edu.irika.nttueclass.domain.model.TaskType.EXAM,
+                dueDateTime = "2026-12-30",
+                remainingHours = 0L,
+                status = tw.edu.irika.nttueclass.domain.model.TaskStatus.PENDING,
+                startTime = "09:00",
+                endTime = "10:30",
+                location = "SEB104",
+                isManual = true
+            )
+        )
+
+        val loggedOutList = repo.getTasksStream().first()
+        assertEquals(1, loggedOutList.size)
+        assertEquals("期中考", loggedOutList[0].title)
+        assertTrue(loggedOutList[0].isManual)
+        assertTrue(loggedOutList[0].id.startsWith("manual_exam_"))
+
+        // Log in and sync remote tasks: manual exam must remain intact
+        fakeStorage.saveCredentials("11411188", "pass")
+        val ok = repo.syncTasks()
+        assertTrue(ok)
+        val afterSync = repo.getTasksStream().first()
+        assertTrue(afterSync.any { it.isManual && it.title == "期中考" })
+        assertTrue(afterSync.any { !it.isManual && it.title == "遠端作業" })
+
+        val examId = afterSync.first { it.isManual }.id
+        repo.deleteManualExam(examId)
+        assertTrue(repo.getTasksStream().first().none { it.id == examId })
     }
 }

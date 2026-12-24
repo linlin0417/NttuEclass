@@ -42,6 +42,8 @@ object TaskHtmlParser {
 
             var titleCol = -1
             var dueDateCol = -1
+            var fallbackTimeCol = -1
+            var openDateCol = -1
             var submitCol = -1
             var scoreCol = -1
             var courseCol = -1
@@ -53,10 +55,21 @@ object TaskHtmlParser {
                 when {
                     headerText.contains("名稱") || headerText.contains("標題") || headerText.contains("題目") -> titleCol = index
                     headerText.contains("期限") || headerText.contains("截止") || headerText.contains("結束") -> dueDateCol = index
+                    headerText.contains("作答時間") || headerText.contains("測驗時間") || headerText.contains("考試時間") || headerText.contains("時間") -> {
+                        if (fallbackTimeCol == -1 && !headerText.contains("開放") && !headerText.contains("開始")) {
+                            fallbackTimeCol = index
+                        }
+                    }
+                    headerText.contains("開放") || headerText.contains("開始") -> {
+                        if (openDateCol == -1) openDateCol = index
+                    }
                     headerText.contains("繳交") || headerText.contains("狀態") || headerText.contains("是否") -> submitCol = index
                     headerText.contains("成績") || headerText.contains("分數") || headerText.contains("評分") -> scoreCol = index
                     headerText.contains("課程") -> courseCol = index
                 }
+            }
+            if (dueDateCol == -1 && fallbackTimeCol != -1) {
+                dueDateCol = fallbackTimeCol
             }
 
             val parsedFromTable = mutableListOf<TaskItem>()
@@ -83,9 +96,14 @@ object TaskHtmlParser {
                 val rawId = extractRawId(row, titleEl, rawHref, title, finalCourseId)
                 val compositeId = "${finalCourseId}_${defaultType.name}_$rawId"
 
-                val rawDueDate = (if (dueDateCol in tds.indices) tds[dueDateCol].text() else null)
-                    ?: row.selectFirst(".due-date, .col-date")?.text().orEmpty()
-                val dueDate = TaskItem.normalizeDueDate(rawDueDate.trim())
+                val rawDueDatePrimary = (if (dueDateCol in tds.indices) tds[dueDateCol].text() else null)
+                    ?.trim()
+                    .orEmpty()
+                val rawDueDate = rawDueDatePrimary
+                    .ifBlank { (if (openDateCol in tds.indices) tds[openDateCol].text() else null)?.trim().orEmpty() }
+                    .ifBlank { row.selectFirst(".due-date, .col-date")?.text()?.trim().orEmpty() }
+                val parsedRange = TaskItem.parseDateRange(rawDueDate)
+                val dueDate = parsedRange.primaryDueDateTime
 
                 val submitCell = if (submitCol in tds.indices) tds[submitCol] else row.selectFirst(".status")
                 val submitText = submitCell?.text()?.trim().orEmpty()
@@ -113,7 +131,9 @@ object TaskHtmlParser {
                         status = status,
                         score = score,
                         isSubmitted = isSubmitted,
-                        url = fullUrl
+                        url = fullUrl,
+                        startTime = parsedRange.startTime,
+                        endTime = parsedRange.endTime
                     )
                 )
             }
@@ -145,7 +165,8 @@ object TaskHtmlParser {
             val compositeId = "${cardCourseId}_${defaultType.name}_$rawId"
 
             val rawDueDate = card.selectFirst(".due-date, .col-date")?.text()?.trim().orEmpty()
-            val dueDate = TaskItem.normalizeDueDate(rawDueDate)
+            val parsedRange = TaskItem.parseDateRange(rawDueDate)
+            val dueDate = parsedRange.primaryDueDateTime
             val statusText = card.selectFirst(".status")?.text()?.trim().orEmpty()
             val isSubmitted = statusText.contains("已繳") || statusText.contains("完成") ||
                 statusText.contains("\u2714") || statusText.contains("\u2713")
@@ -165,7 +186,9 @@ object TaskHtmlParser {
                     status = status,
                     score = score,
                     isSubmitted = isSubmitted,
-                    url = fullUrl
+                    url = fullUrl,
+                    startTime = parsedRange.startTime,
+                    endTime = parsedRange.endTime
                 )
             )
         }

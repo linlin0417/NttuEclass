@@ -20,6 +20,8 @@ import tw.edu.irika.nttueclass.data.remote.client.NttuCookieJar
 import tw.edu.irika.nttueclass.data.remote.client.NttuHttpClient
 import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
+import tw.edu.irika.nttueclass.domain.auth.SessionState
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,15 +65,106 @@ open class AuthManager(
         ioDispatcher = dispatchers.io
     )
 
+    internal sealed interface LoginResponseClassification {
+        data object Success : LoginResponseClassification
+        data object CaptchaMismatch : LoginResponseClassification
+        data class ServerLockedOut(val minutes: Long, val rawMessage: String) : LoginResponseClassification
+        data class CredentialError(val rawMessage: String) : LoginResponseClassification
+        data class Unknown(val rawMessage: String) : LoginResponseClassification
+    }
+
     companion object {
         private const val TAG = "AuthManager"
         const val MANUAL_MAX_ATTEMPTS = 15
-        const val SILENT_MAX_ATTEMPTS = 6
+        const val SILENT_MAX_ATTEMPTS = 12
         private val REGEX_LOCKOUT_MINUTES = Regex("""(\d+)\s*分鐘""")
+        private val REGEX_HTML_TAGS = Regex("""<[^>]+>""")
+        private val REGEX_POLICY_WARNING = Regex(
+            """(?:連續|若|如|達)\s*(?:密碼)?錯誤\s*\d+\s*次.*(?:將|會)?.*鎖定"""
+        )
+        private val REGEX_ACTIVE_LOCKOUT = Regex(
+            """(?:已(?:被)?鎖定|遭到?鎖定|帳號鎖定中|暫時鎖定|鎖定中|暫停登入|禁止登入|尚須等待\s*\d+\s*分鐘|請於\s*\d+\s*分鐘後再|locked\s*out|account\s+is\s+locked)""",
+            RegexOption.IGNORE_CASE
+        )
 
         private fun redactId(studentId: String): String {
             if (studentId.length <= 3) return "***"
             return studentId.take(2) + "***" + studentId.takeLast(1)
+        }
+
+        internal fun extractRetMessage(ret: JSONObject?): String {
+            if (ret == null) return ""
+            val rawMsg = ret.opt("msg") ?: return ""
+            val parts = mutableListOf<String>()
+            when (rawMsg) {
+                is org.json.JSONArray -> {
+                    for (i in 0 until rawMsg.length()) {
+                        val item = rawMsg.opt(i) ?: continue
+                        val text = when (item) {
+                            is JSONObject -> item.optString("msg", "")
+                            is String -> item
+                            else -> ""
+                        }
+                        val cleaned = text.replace(REGEX_HTML_TAGS, " ").trim()
+                        if (cleaned.isNotBlank()) parts.add(cleaned)
+                    }
+                }
+                is String -> {
+                    val cleaned = rawMsg.replace(REGEX_HTML_TAGS, " ").trim()
+                    if (cleaned.isNotBlank()) parts.add(cleaned)
+                }
+            }
+            return parts.joinToString(" ")
+        }
+
+        internal fun classifyLoginJsonResponse(responseBody: String): LoginResponseClassification? {
+            if (responseBody.isBlank()) return null
+            val json = try {
+                JSONObject(responseBody)
+            } catch (_: Exception) {
+                return null
+            }
+            val ret = json.optJSONObject("ret") ?: return null
+            val status = ret.optString("status", "")
+            if (status == "true" || ret.optBoolean("status", false)) {
+                return LoginResponseClassification.Success
+            }
+
+            val combinedMsg = extractRetMessage(ret)
+            if (combinedMsg.isBlank()) {
+                return LoginResponseClassification.Unknown("")
+            }
+
+            // 1. Captcha errors must NEVER count toward password failures or server lockouts
+            if (combinedMsg.contains("驗證碼") || combinedMsg.contains("captcha", ignoreCase = true)) {
+                return LoginResponseClassification.CaptchaMismatch
+            }
+
+            val mentionsCredentialFailure = combinedMsg.contains("密碼錯誤") ||
+                combinedMsg.contains("帳號或密碼錯誤") ||
+                combinedMsg.contains("帳號錯誤") ||
+                combinedMsg.contains("登入失敗") ||
+                combinedMsg.contains("密碼") ||
+                combinedMsg.contains("帳號")
+
+            val isPolicyWarning = REGEX_POLICY_WARNING.containsMatchIn(combinedMsg) ||
+                (combinedMsg.contains("不提供人工解鎖") && mentionsCredentialFailure)
+
+            val isActiveLockout = REGEX_ACTIVE_LOCKOUT.containsMatchIn(combinedMsg)
+
+            // 2. Only treat as active server lockout when wording clearly says account IS locked
+            if (isActiveLockout && !(isPolicyWarning && !combinedMsg.contains("已鎖定") && !combinedMsg.contains("已被鎖定") && !combinedMsg.contains("鎖定中"))) {
+                val minutes = REGEX_LOCKOUT_MINUTES.find(combinedMsg)
+                    ?.groupValues?.get(1)?.toLongOrNull() ?: 30L
+                return LoginResponseClassification.ServerLockedOut(minutes = minutes, rawMessage = combinedMsg)
+            }
+
+            // 3. Credential error (including ones accompanied by a lockout policy reminder)
+            if (mentionsCredentialFailure || combinedMsg.contains("invalid", ignoreCase = true)) {
+                return LoginResponseClassification.CredentialError(rawMessage = combinedMsg)
+            }
+
+            return LoginResponseClassification.Unknown(rawMessage = combinedMsg)
         }
     }
 
@@ -85,16 +178,47 @@ open class AuthManager(
      * 執行手動登入 (最多 15 次驗證碼辨識嘗試)
      */
     open suspend fun login(studentId: String, password: String): AuthResult {
+        val trimmedId = studentId.trim()
+        val previousState = authSessionManager?.sessionState?.value
         authSessionManager?.onAuthenticating()
-        val result = performLogin(studentId, password, MANUAL_MAX_ATTEMPTS)
+        val result = performLogin(trimmedId, password, MANUAL_MAX_ATTEMPTS)
         when (result) {
             is AuthResult.Success -> authSessionManager?.onLoginSuccess(result.studentId)
             is AuthResult.LockedOut -> {
                 val unlockAt = System.currentTimeMillis() + result.remainingSeconds * 1000L
-                authSessionManager?.onLockedOut(studentId.trim().ifBlank { null }, unlockAt)
+                authSessionManager?.onLockedOut(trimmedId.ifBlank { null }, unlockAt)
             }
-            else -> if (!secureStorage.isLoggedIn()) {
-                authSessionManager?.onLoggedOut()
+            is AuthResult.InvalidCredentials -> {
+                if (secureStorage.isLoggedIn()) {
+                    authSessionManager?.onReauthRequired(
+                        trimmedId.ifBlank { secureStorage.getStudentId().orEmpty() },
+                        ReauthReason.INVALID_CREDENTIALS
+                    )
+                } else {
+                    authSessionManager?.onLoggedOut()
+                }
+            }
+            is AuthResult.OcrExhausted -> {
+                if (secureStorage.isLoggedIn()) {
+                    authSessionManager?.onReauthRequired(
+                        trimmedId.ifBlank { secureStorage.getStudentId().orEmpty() },
+                        ReauthReason.OCR_EXHAUSTED
+                    )
+                } else {
+                    authSessionManager?.onLoggedOut()
+                }
+            }
+            is AuthResult.NetworkError, is AuthResult.EmptyInput -> {
+                when (previousState) {
+                    is SessionState.Authenticated -> authSessionManager?.onRefreshSucceeded(previousState.studentId)
+                    is SessionState.ReauthRequired -> authSessionManager?.onReauthRequired(
+                        previousState.studentId,
+                        previousState.reason
+                    )
+                    else -> if (!secureStorage.isLoggedIn()) {
+                        authSessionManager?.onLoggedOut()
+                    }
+                }
             }
         }
         return result
@@ -247,49 +371,75 @@ open class AuthManager(
                 debugLog("Login POST status=$loginStatus, bodyLen=${responseBody.length}")
 
                 // 5. Parse JSON login response
-                try {
-                    val json = JSONObject(responseBody)
-                    val ret = json.optJSONObject("ret")
-                    val status = ret?.optString("status", "").orEmpty()
-
-                    if (status == "true") {
-                        debugLog("Login succeeded via JSON response")
+                val classification = classifyLoginJsonResponse(responseBody)
+                if (classification != null) {
+                    when (classification) {
+                        LoginResponseClassification.Success -> {
+                            debugLog("Login succeeded via JSON response")
+                            lockoutManager.recordSuccess()
+                            secureStorage.saveCredentials(trimmedId, password)
+                            return@withContext AuthResult.Success(trimmedId)
+                        }
+                        LoginResponseClassification.CaptchaMismatch -> {
+                            debugLog("Server reported captcha mismatch, retrying")
+                            continue
+                        }
+                        is LoginResponseClassification.ServerLockedOut -> {
+                            val minutes = classification.minutes
+                            val durationMs = minutes * 60_000L
+                            val unlockAt = lockoutManager.recordServerLockout(durationMs)
+                            authSessionManager?.onLockedOut(trimmedId, unlockAt)
+                            return@withContext AuthResult.LockedOut(
+                                remainingSeconds = minutes * 60L,
+                                message = "學校伺服器已鎖定此帳號，請等待 $minutes 分鐘後再嘗試登入。"
+                            )
+                        }
+                        is LoginResponseClassification.CredentialError -> {
+                            val failureCount = lockoutManager.recordFailure()
+                            val remaining = lockoutManager.getRemainingAttempts()
+                            return@withContext if (failureCount >= AuthLockoutManager.MAX_FAILED_ATTEMPTS) {
+                                val unlockAt = System.currentTimeMillis() + AuthLockoutManager.LOCKOUT_DURATION_MS
+                                authSessionManager?.onLockedOut(trimmedId, unlockAt)
+                                AuthResult.LockedOut(
+                                    remainingSeconds = AuthLockoutManager.LOCKOUT_DURATION_MS / 1000L,
+                                    message = "已連續 5 次密碼錯誤！帳號已啟動 30 分鐘保護冷卻時間。"
+                                )
+                            } else {
+                                AuthResult.InvalidCredentials(
+                                    remainingAttempts = remaining,
+                                    message = "學號或密碼錯誤！剩餘 $remaining 次嘗試機會。"
+                                )
+                            }
+                        }
+                        is LoginResponseClassification.Unknown -> {
+                            debugLog("Unrecognized login error message")
+                        }
+                    }
+                } else {
+                    // Non-JSON response fallback: require HTTP 200 AND positive authenticated marker
+                    if (loginStatus in 200..299 &&
+                        ResponseAuthClassifier.isAuthenticatedHtml(responseBody, loginRedirectUrl)
+                    ) {
+                        debugLog("Login succeeded via authenticated HTML redirect")
                         lockoutManager.recordSuccess()
                         secureStorage.saveCredentials(trimmedId, password)
                         return@withContext AuthResult.Success(trimmedId)
                     }
-
-                    val msgArray = ret?.optJSONArray("msg")
-                    val combinedMsg = buildString {
-                        if (msgArray != null) {
-                            for (i in 0 until msgArray.length()) {
-                                val msgText = msgArray.optJSONObject(i)?.optString("msg", "").orEmpty()
-                                if (msgText.isNotBlank()) {
-                                    if (isNotEmpty()) append(' ')
-                                    append(msgText)
-                                }
-                            }
-                        }
+                    if (responseBody.contains("圖形驗證碼") || responseBody.contains("驗證碼錯誤")) {
+                        debugLog("HTML response reported captcha mismatch, retrying")
+                        continue
                     }
-
-                    if (combinedMsg.contains("鎖定") || combinedMsg.contains("解鎖")) {
-                        val minutes = REGEX_LOCKOUT_MINUTES.find(combinedMsg)
+                    if (REGEX_ACTIVE_LOCKOUT.containsMatchIn(responseBody) && !REGEX_POLICY_WARNING.containsMatchIn(responseBody)) {
+                        val minutes = REGEX_LOCKOUT_MINUTES.find(responseBody)
                             ?.groupValues?.get(1)?.toLongOrNull() ?: 30L
-                        val durationMs = minutes * 60_000L
-                        val unlockAt = lockoutManager.recordServerLockout(durationMs)
+                        val unlockAt = lockoutManager.recordServerLockout(minutes * 60_000L)
                         authSessionManager?.onLockedOut(trimmedId, unlockAt)
                         return@withContext AuthResult.LockedOut(
                             remainingSeconds = minutes * 60L,
                             message = "學校伺服器已鎖定此帳號，請等待 $minutes 分鐘後再嘗試登入。"
                         )
                     }
-
-                    if (combinedMsg.contains("驗證碼") || combinedMsg.contains("captcha", ignoreCase = true)) {
-                        debugLog("Server reported captcha mismatch, retrying")
-                        continue
-                    }
-
-                    if (combinedMsg.contains("密碼") || combinedMsg.contains("帳號") || combinedMsg.contains("登入失敗")) {
+                    if (responseBody.contains("帳號或密碼錯誤") || responseBody.contains("密碼錯誤")) {
                         val failureCount = lockoutManager.recordFailure()
                         val remaining = lockoutManager.getRemainingAttempts()
                         return@withContext if (failureCount >= AuthLockoutManager.MAX_FAILED_ATTEMPTS) {
@@ -305,18 +455,6 @@ open class AuthManager(
                                 message = "學號或密碼錯誤！剩餘 $remaining 次嘗試機會。"
                             )
                         }
-                    }
-
-                    debugLog("Unrecognized login error message")
-                } catch (_: Exception) {
-                    // Non-JSON response fallback: require HTTP 200 AND positive authenticated marker
-                    if (loginStatus in 200..299 &&
-                        ResponseAuthClassifier.isAuthenticatedHtml(responseBody, loginRedirectUrl)
-                    ) {
-                        debugLog("Login succeeded via authenticated HTML redirect")
-                        lockoutManager.recordSuccess()
-                        secureStorage.saveCredentials(trimmedId, password)
-                        return@withContext AuthResult.Success(trimmedId)
                     }
                 }
             }

@@ -289,4 +289,35 @@ class DashboardViewModelTest {
 
         job.cancel()
     }
+
+    @Test
+    fun testUpcomingExamsCoexistWithUrgentTask() = runTest {
+        val today = LocalDate.now()
+        val examDate = today.plusDays(3).toString()
+        val hw = TaskItem(
+            id = "hw1", courseId = "c1", courseName = "資料結構", title = "作業一",
+            type = TaskType.ASSIGNMENT, dueDateTime = "${today.plusDays(1)} 23:59",
+            remainingHours = 20, status = TaskStatus.URGENT, isSubmitted = false
+        )
+        val exam = TaskItem(
+            id = "ex1", courseId = "c1", courseName = "資料結構", title = "期中考",
+            type = TaskType.EXAM, dueDateTime = examDate,
+            remainingHours = 72, status = TaskStatus.PENDING, isSubmitted = false,
+            isManual = true, startTime = "09:00", endTime = "10:30", location = "C302"
+        )
+        fakeTaskRepo.tasksFlow.value = listOf(hw, exam)
+
+        val viewModel = createViewModel()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+
+        val state = viewModel.uiState.value as DashboardUiState.Success
+        assertEquals("hw1", state.urgentTask?.id)
+        assertEquals(1, state.upcomingExams.size)
+        assertEquals("ex1", state.upcomingExams[0].id)
+        assertEquals("剩 3 天", state.upcomingExams[0].countdownLabel)
+
+        job.cancel()
+    }
 }

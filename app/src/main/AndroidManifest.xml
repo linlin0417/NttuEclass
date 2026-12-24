@@ -35,6 +35,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notification.ExamReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".notification.BootCompletedReceiver"
             android:exported="true">
             <intent-filter>

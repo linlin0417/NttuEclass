@@ -33,6 +33,7 @@ class DataSyncCoordinatorTest {
     private var courseDeleteCalls = 0
     private var announcementDeleteCalls = 0
     private var taskDeleteCalls = 0
+    private var taskDeleteSyncedOnlyCalls = 0
     private var materialDeleteCalls = 0
     private var reminderCancelCalls = 0
     private var reminderRescheduleCalls = 0
@@ -73,7 +74,10 @@ class DataSyncCoordinatorTest {
 
     private fun createFakeTaskDao(): TaskDao {
         val handler = InvocationHandler { _, method, _ ->
-            if (method.name == "deleteAll") taskDeleteCalls++
+            when (method.name) {
+                "deleteAll" -> taskDeleteCalls++
+                "deleteSyncedOnly" -> taskDeleteSyncedOnlyCalls++
+            }
             null
         }
         return Proxy.newProxyInstance(TaskDao::class.java.classLoader, arrayOf(TaskDao::class.java), handler) as TaskDao
@@ -137,16 +141,20 @@ class DataSyncCoordinatorTest {
     }
 
     @Test
-    fun testClearAllDataClearsAllFiveDaos() = runTest {
+    fun testClearAllDataPreservesManualTasksByDefaultAndDeletesAllWhenRequested() = runTest {
         val coordinator = createCoordinator()
         coordinator.clearAllData()
 
         assertEquals(1, timetableDeleteCalls)
         assertEquals(1, courseDeleteCalls)
         assertEquals(1, announcementDeleteCalls)
-        assertEquals(1, taskDeleteCalls)
+        assertEquals(0, taskDeleteCalls)
+        assertEquals(1, taskDeleteSyncedOnlyCalls)
         assertEquals(1, materialDeleteCalls)
         assertEquals(1, reminderCancelCalls)
+
+        coordinator.clearAllData(clearManualData = true)
+        assertEquals(1, taskDeleteCalls)
     }
 
     @Test

@@ -335,4 +335,42 @@ class TaskHtmlParserTest {
         assertTrue("5 days relative should be around 120h", hoursDays in 119..120)
         assertEquals(TaskStatus.PENDING, statusDays)
     }
+
+    @Test
+    fun testParseQuizWithTimeRangeColumn() {
+        val html = """
+            <table class="table">
+                <thead>
+                    <tr>
+                        <th>項次</th>
+                        <th>測驗名稱</th>
+                        <th>作答時間</th>
+                        <th>狀態</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>1</td>
+                        <td><a href="/course/exam/301">期中線上測驗</a></td>
+                        <td>2026-12-28 09:00 ~ 10:30</td>
+                        <td>未作答</td>
+                    </tr>
+                </tbody>
+            </table>
+        """.trimIndent()
+
+        val tasks = TaskHtmlParser.parse(
+            html = html,
+            defaultCourseId = "500",
+            defaultCourseName = "資料結構",
+            defaultType = TaskType.QUIZ
+        )
+
+        assertEquals(1, tasks.size)
+        val quiz = tasks[0]
+        assertEquals("500_QUIZ_301", quiz.id)
+        assertEquals("2026-12-28 10:30", quiz.dueDateTime)
+        assertEquals("09:00", quiz.startTime)
+        assertEquals("10:30", quiz.endTime)
+    }
 }

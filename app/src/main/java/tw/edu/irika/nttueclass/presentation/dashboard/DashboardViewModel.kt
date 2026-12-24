@@ -24,6 +24,7 @@ import tw.edu.irika.nttueclass.domain.model.Course
 import tw.edu.irika.nttueclass.domain.model.StandardPeriods
 import tw.edu.irika.nttueclass.domain.model.TaskItem
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
+import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
 import tw.edu.irika.nttueclass.domain.repository.IAnnouncementRepository
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
@@ -32,6 +33,7 @@ import tw.edu.irika.nttueclass.domain.repository.ITaskRepository
 import tw.edu.irika.nttueclass.domain.repository.ITimetableRepository
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 import javax.inject.Inject
 
 @HiltViewModel
@@ -68,6 +70,7 @@ class DashboardViewModel @Inject constructor(
         val isScheduleEmpty: Boolean,
         val hasTasks: Boolean,
         val urgentTask: DashboardTaskSummary?,
+        val upcomingExams: ImmutableList<DashboardExamSummary>,
         val latestNotices: ImmutableList<DashboardNoticeSummary>
     )
 
@@ -86,7 +89,8 @@ class DashboardViewModel @Inject constructor(
     ) { rawData, _ ->
         val coursesById = rawData.courses.associateBy { it.id }
         val activeTasks = rawData.tasks.filterNot { it.isIgnored }
-        val urgentTask = computeUrgentTask(activeTasks)?.let { task ->
+        val nonExamTasks = activeTasks.filterNot { it.type == TaskType.EXAM }
+        val urgentTask = computeUrgentTask(nonExamTasks)?.let { task ->
             DashboardTaskSummary(
                 id = task.id,
                 courseName = task.courseName,
@@ -97,6 +101,7 @@ class DashboardViewModel @Inject constructor(
                 statusLabel = formatTaskStatusLabel(task)
             )
         }
+        val upcomingExams = computeUpcomingExams(activeTasks, LocalDate.now()).toImmutableList()
         val latestNotices = rawData.announcements
             .take(2)
             .map { notice ->
@@ -115,6 +120,7 @@ class DashboardViewModel @Inject constructor(
             isScheduleEmpty = rawData.timetableSlots.isEmpty(),
             hasTasks = activeTasks.isNotEmpty(),
             urgentTask = urgentTask,
+            upcomingExams = upcomingExams,
             latestNotices = latestNotices
         )
     }.flowOn(dispatchers.default)
@@ -199,6 +205,7 @@ class DashboardViewModel @Inject constructor(
             todayClasses = todayClasses,
             isScheduleEmpty = prepared.isScheduleEmpty,
             urgentTask = prepared.urgentTask,
+            upcomingExams = prepared.upcomingExams,
             hasTasks = prepared.hasTasks,
             latestNotices = prepared.latestNotices,
             isSyncing = isSyncing
@@ -234,6 +241,43 @@ class DashboardViewModel @Inject constructor(
         return courses.firstOrNull { c ->
             c.name.isNotBlank() && (c.name.contains(slot.courseName) || slot.courseName.contains(c.name))
         }?.instructor.orEmpty()
+    }
+
+    private fun computeUpcomingExams(
+        tasks: List<TaskItem>,
+        today: LocalDate
+    ): List<DashboardExamSummary> {
+        return tasks
+            .asSequence()
+            .filter { it.type == TaskType.EXAM && !it.isPastExam }
+            .mapNotNull { exam ->
+                val examDate = TaskItem.parseDueDate(
+                    dueDateTimeStr = exam.dueDateTime,
+                    defaultYear = today.year,
+                    today = today
+                ) ?: return@mapNotNull null
+                val days = ChronoUnit.DAYS.between(today, examDate)
+                if (days !in 0L..14L) return@mapNotNull null
+                val countdownLabel = when (days) {
+                    0L -> "今天考試"
+                    1L -> "明天"
+                    else -> "剩 $days 天"
+                }
+                examDate to DashboardExamSummary(
+                    id = exam.id,
+                    courseName = exam.courseName,
+                    title = exam.title,
+                    dueDateTime = exam.dueDateTime,
+                    timeRange = exam.formatExamTimeDisplay(),
+                    location = exam.location,
+                    daysRemaining = days,
+                    countdownLabel = countdownLabel
+                )
+            }
+            .sortedWith(compareBy({ it.first }, { it.second.timeRange }, { it.second.title }))
+            .map { it.second }
+            .take(2)
+            .toList()
     }
 
     private fun computeUrgentTask(tasks: List<TaskItem>): TaskItem? {

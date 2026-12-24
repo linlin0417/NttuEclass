@@ -15,6 +15,9 @@ interface TaskDao {
     @Query("SELECT * FROM tasks ORDER BY dueDateTime ASC")
     suspend fun getAllTasksList(): List<TaskEntity>
 
+    @Query("SELECT * FROM tasks WHERE isManual = 1 ORDER BY dueDateTime ASC")
+    suspend fun getManualTasksList(): List<TaskEntity>
+
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TaskEntity?
 
@@ -25,7 +28,16 @@ interface TaskDao {
     suspend fun setIgnored(id: String, isIgnored: Boolean)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTask(task: TaskEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(tasks: List<TaskEntity>)
+
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM tasks WHERE isManual = 0")
+    suspend fun deleteSyncedOnly()
 
     @Query("DELETE FROM tasks")
     suspend fun deleteAll()

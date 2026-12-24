@@ -36,7 +36,7 @@ fun AppTopBar(
             Text(
                 text = when (currentScreen) {
                     Screen.Dashboard -> "臺東大學網路學園"
-                    Screen.TaskCalendar -> "功課繳交日曆"
+                    Screen.TaskCalendar -> "作業・測驗・考試"
                     else -> currentScreen.title
                 },
                 style = MaterialTheme.typography.titleLarge,

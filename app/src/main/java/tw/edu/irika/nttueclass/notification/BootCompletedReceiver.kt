@@ -17,6 +17,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
 
     @Inject lateinit var authSessionManager: IAuthSessionManager
     @Inject lateinit var classReminderScheduler: ClassReminderScheduler
+    @Inject lateinit var examReminderScheduler: ExamReminderScheduler
     @Inject lateinit var dispatchers: DispatcherProvider
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -45,6 +46,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 classReminderScheduler.syncScheduleFromDb()
             } else {
                 classReminderScheduler.cancelAllReminders()
+            }
+            if (::examReminderScheduler.isInitialized) {
+                examReminderScheduler.syncScheduleFromDb()
             }
         } catch (e: CancellationException) {
             throw e

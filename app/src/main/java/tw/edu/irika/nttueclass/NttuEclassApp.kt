@@ -18,6 +18,7 @@ import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
 import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
+import tw.edu.irika.nttueclass.notification.ExamReminderScheduler
 import tw.edu.irika.nttueclass.notification.NotificationHelper
 import tw.edu.irika.nttueclass.worker.SyncWorkScheduler
 import javax.inject.Inject
@@ -31,6 +32,7 @@ class NttuEclassApp : Application(), Configuration.Provider {
     @Inject lateinit var secureCredentialStorage: Lazy<SecureCredentialStorage>
     @Inject lateinit var syncWorkScheduler: Lazy<SyncWorkScheduler>
     @Inject lateinit var classReminderScheduler: Lazy<ClassReminderScheduler>
+    @Inject lateinit var examReminderScheduler: Lazy<ExamReminderScheduler>
     @Inject lateinit var dataSyncCoordinator: Lazy<IDataSyncCoordinator>
     @Inject lateinit var appPreferencesRepository: Lazy<AppPreferencesRepository>
     @Inject lateinit var appDatabase: Lazy<AppDatabase>
@@ -82,7 +84,7 @@ class NttuEclassApp : Application(), Configuration.Provider {
                     safeRun { notificationHelper.get().cancelAllNotifications() }
                     // Re-check logout state before clearing database to avoid racing an immediate login
                     if (sessionManager.sessionState.value === SessionState.LoggedOut) {
-                        safeRun { dataSyncCoordinator.get().clearAllData() }
+                        safeRun { dataSyncCoordinator.get().clearAllData(clearManualData = false) }
                     }
                 }
                 is SessionState.ReauthRequired, is SessionState.LockedOut -> {
@@ -94,6 +96,8 @@ class NttuEclassApp : Application(), Configuration.Provider {
                     // Active login or refresh in progress
                 }
             }
+            // Local manual exam reminders remain active regardless of login status
+            safeRun { examReminderScheduler.get().syncScheduleFromDb() }
         }
     }
 

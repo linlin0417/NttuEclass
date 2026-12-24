@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import tw.edu.irika.nttueclass.data.local.db.dao.TaskDao
 import tw.edu.irika.nttueclass.data.local.db.dao.TimetableDao
 import tw.edu.irika.nttueclass.data.local.preferences.AppPreferencesRepository
 import tw.edu.irika.nttueclass.di.DispatcherProvider
@@ -78,20 +79,39 @@ class BootCompletedReceiverTest {
         }
     }
 
+    private class SpyExamScheduler(
+        dispatchers: DispatcherProvider
+    ) : ExamReminderScheduler(
+        context = sharedContext,
+        taskDao = Proxy.newProxyInstance(
+            TaskDao::class.java.classLoader,
+            arrayOf(TaskDao::class.java),
+            InvocationHandler { _, _, _ -> null }
+        ) as TaskDao,
+        dispatchers = dispatchers
+    ) {
+        var syncCalls = 0
+        override suspend fun syncScheduleFromDb(nowMillis: Long) {
+            syncCalls++
+        }
+    }
+
     private fun buildReceiver(
         authenticated: Boolean,
         dispatcher: CoroutineDispatcher,
         shouldThrowOnSync: Boolean = false
-    ): Pair<BootCompletedReceiver, SpyScheduler> {
+    ): Triple<BootCompletedReceiver, SpyScheduler, SpyExamScheduler> {
         val auth = FakeAuthSessionManager(authenticated)
         val dispatchers = testDispatchers(dispatcher)
         val spy = SpyScheduler(auth, dispatchers, shouldThrowOnSync)
+        val examSpy = SpyExamScheduler(dispatchers)
         val receiver = BootCompletedReceiver().apply {
             authSessionManager = auth
             classReminderScheduler = spy
+            examReminderScheduler = examSpy
             this.dispatchers = dispatchers
         }
-        return receiver to spy
+        return Triple(receiver, spy, examSpy)
     }
 
     @Test
@@ -103,37 +123,40 @@ class BootCompletedReceiverTest {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED
         )) {
-            val (receiver, spy) = buildReceiver(authenticated = true, dispatcher = dispatcher)
+            val (receiver, spy, examSpy) = buildReceiver(authenticated = true, dispatcher = dispatcher)
             receiver.handleAction(action)
             assertEquals("Expected sync for $action", 1, spy.syncCalls)
             assertEquals("Unexpected cancel for $action", 0, spy.cancelAllCalls)
+            assertEquals("Expected exam sync for $action", 1, examSpy.syncCalls)
         }
     }
 
     @Test
-    fun loggedOutSupportedActionCancelsAllReminders() = runTest {
+    fun loggedOutSupportedActionCancelsClassRemindersButStillSyncsExamReminders() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val (receiver, spy) = buildReceiver(authenticated = false, dispatcher = dispatcher)
+        val (receiver, spy, examSpy) = buildReceiver(authenticated = false, dispatcher = dispatcher)
         receiver.handleAction(Intent.ACTION_BOOT_COMPLETED)
 
         assertEquals(0, spy.syncCalls)
         assertEquals(1, spy.cancelAllCalls)
+        assertEquals(1, examSpy.syncCalls)
     }
 
     @Test
     fun unsupportedActionIsIgnored() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val (receiver, spy) = buildReceiver(authenticated = true, dispatcher = dispatcher)
+        val (receiver, spy, examSpy) = buildReceiver(authenticated = true, dispatcher = dispatcher)
         receiver.handleAction("android.intent.action.AIRPLANE_MODE")
 
         assertEquals(0, spy.syncCalls)
         assertEquals(0, spy.cancelAllCalls)
+        assertEquals(0, examSpy.syncCalls)
     }
 
     @Test
     fun exceptionDuringSyncIsCaughtSafely() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val (receiver, spy) = buildReceiver(
+        val (receiver, spy, _) = buildReceiver(
             authenticated = true,
             dispatcher = dispatcher,
             shouldThrowOnSync = true

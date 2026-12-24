@@ -21,6 +21,7 @@ import tw.edu.irika.nttueclass.data.remote.auth.AuthResult
 import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
 import tw.edu.irika.nttueclass.domain.auth.ILogoutCoordinator
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
 import tw.edu.irika.nttueclass.domain.repository.SyncSummary
@@ -94,7 +95,9 @@ class AuthViewModel(
             is SessionState.LockedOut -> session.studentId
             SessionState.Authenticating, SessionState.LoggedOut -> authSessionManager.currentStudentId()
         }
-        val isLocked = session is SessionState.LockedOut || authManager.lockoutManager.isLockedOut()
+        val now = System.currentTimeMillis()
+        val sessionLocked = session is SessionState.LockedOut && now < session.unlockAtMillis
+        val isLocked = sessionLocked || authManager.lockoutManager.isLockedOut()
         val remainingAttempts = authManager.lockoutManager.getRemainingAttempts()
         val shouldWarn = authManager.lockoutManager.shouldWarnUser()
 
@@ -170,10 +173,10 @@ class AuthViewModel(
         }
     }
 
-    fun logout(onCompleted: (() -> Unit)? = null) {
+    fun logout(clearManualData: Boolean = false, onCompleted: (() -> Unit)? = null) {
         viewModelScope.launch(dispatchers.main) {
             try {
-                logoutCoordinator.logout()
+                logoutCoordinator.logout(clearManualData = clearManualData)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
@@ -185,19 +188,90 @@ class AuthViewModel(
         }
     }
 
+    fun refreshLockoutState() {
+        authSessionManager.refreshLockoutStateIfExpired()
+        _lockoutRefreshTrigger.value++
+    }
+
+    private suspend fun isAutoReloginEnabledNow(): Boolean {
+        return appPreferencesRepository?.getAutoReloginEnabled() ?: true
+    }
+
+    private fun isRecoverableReauth(session: SessionState): Boolean {
+        return session is SessionState.ReauthRequired &&
+            (session.reason == ReauthReason.SESSION_EXPIRED || session.reason == ReauthReason.OCR_EXHAUSTED)
+    }
+
+    fun canAttemptAutoRelogin(): Boolean {
+        authSessionManager.refreshLockoutStateIfExpired()
+        if (!authManager.secureStorage.hasSavedCredentials()) return false
+        if (authManager.lockoutManager.isLockedOut()) return false
+        if (authSessionManager.isAutoReloginCircuitBroken()) return false
+        return appPreferences.value.autoReloginEnabled
+    }
+
     fun silentRefresh(onResult: ((Boolean) -> Unit)? = null) {
+        refreshLockoutState()
+        if (_isLoggingIn.value || authManager.lockoutManager.isLockedOut()) {
+            onResult?.invoke(false)
+            return
+        }
+        val studentId = authManager.secureStorage.getStudentId().orEmpty()
+        if (!authManager.secureStorage.hasSavedCredentials()) {
+            onResult?.invoke(false)
+            return
+        }
         viewModelScope.launch(dispatchers.main) {
+            if (!isAutoReloginEnabledNow() || authSessionManager.isAutoReloginCircuitBroken()) {
+                onResult?.invoke(false)
+                return@launch
+            }
+            _isLoggingIn.value = true
+            _loginErrorMessage.value = null
+            authSessionManager.onRefreshing(studentId)
             try {
-                val result = authManager.silentRefreshSession()
-                val success = result is AuthResult.Success
-                if (result is AuthResult.Success) {
-                    authSessionManager.onRefreshSucceeded(result.studentId)
+                when (val result = authManager.silentRefreshSession()) {
+                    is AuthResult.Success -> {
+                        authSessionManager.onRefreshSucceeded(result.studentId)
+                        _lockoutRefreshTrigger.value++
+                        onResult?.invoke(true)
+                        triggerSync(emitEvents = true)
+                    }
+                    is AuthResult.InvalidCredentials -> {
+                        authSessionManager.tripAutoReloginCircuitBreaker()
+                        authSessionManager.onReauthRequired(studentId, ReauthReason.INVALID_CREDENTIALS)
+                        _loginErrorMessage.value = result.message
+                        _lockoutRefreshTrigger.value++
+                        onResult?.invoke(false)
+                    }
+                    is AuthResult.LockedOut -> {
+                        val unlockAt = System.currentTimeMillis() + result.remainingSeconds * 1000L
+                        authSessionManager.onLockedOut(studentId.ifBlank { null }, unlockAt)
+                        _loginErrorMessage.value = result.message
+                        _lockoutRefreshTrigger.value++
+                        onResult?.invoke(false)
+                    }
+                    is AuthResult.OcrExhausted -> {
+                        authSessionManager.onReauthRequired(studentId, ReauthReason.OCR_EXHAUSTED)
+                        _syncEvents.tryEmit(SyncUiEvent.AuthExpired(result.message))
+                        onResult?.invoke(false)
+                    }
+                    is AuthResult.NetworkError -> {
+                        authSessionManager.onRefreshSucceeded(studentId)
+                        _syncEvents.tryEmit(SyncUiEvent.Error(result.message))
+                        onResult?.invoke(false)
+                    }
+                    is AuthResult.EmptyInput -> {
+                        authSessionManager.onReauthRequired(studentId, ReauthReason.INVALID_CREDENTIALS)
+                        onResult?.invoke(false)
+                    }
                 }
-                onResult?.invoke(success)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
                 onResult?.invoke(false)
+            } finally {
+                _isLoggingIn.value = false
             }
         }
     }
@@ -207,7 +281,15 @@ class AuthViewModel(
     }
 
     fun triggerSync(emitEvents: Boolean = true) {
-        if (!authSessionManager.isAuthenticated()) {
+        authSessionManager.refreshLockoutStateIfExpired()
+        val currentSession = authSessionManager.sessionState.value
+        val canAutoRecover = isRecoverableReauth(currentSession) &&
+            authManager.secureStorage.hasSavedCredentials() &&
+            !authManager.lockoutManager.isLockedOut() &&
+            !authSessionManager.isAutoReloginCircuitBroken() &&
+            appPreferences.value.autoReloginEnabled
+
+        if (!authSessionManager.isAuthenticated() && !canAutoRecover) {
             if (emitEvents) {
                 _syncEvents.tryEmit(SyncUiEvent.Error("請先登入學號以同步學校資料"))
             }
@@ -218,6 +300,60 @@ class AuthViewModel(
         viewModelScope.launch(dispatchers.main) {
             _isSyncing.value = true
             try {
+                if (canAutoRecover) {
+                    val studentId = authManager.secureStorage.getStudentId().orEmpty()
+                    if (!isAutoReloginEnabledNow()) {
+                        authSessionManager.onReauthRequired(studentId, ReauthReason.AUTO_RELOGIN_DISABLED)
+                        if (emitEvents) {
+                            _syncEvents.tryEmit(SyncUiEvent.AuthExpired("自動重新登入已關閉，請手動重新登入"))
+                        }
+                        return@launch
+                    }
+                    authSessionManager.onRefreshing(studentId)
+                    when (val refreshRes = authManager.silentRefreshSession()) {
+                        is AuthResult.Success -> {
+                            authSessionManager.onRefreshSucceeded(refreshRes.studentId)
+                            _lockoutRefreshTrigger.value++
+                        }
+                        is AuthResult.InvalidCredentials -> {
+                            authSessionManager.tripAutoReloginCircuitBreaker()
+                            authSessionManager.onReauthRequired(studentId, ReauthReason.INVALID_CREDENTIALS)
+                            if (emitEvents) {
+                                _syncEvents.tryEmit(SyncUiEvent.AuthExpired(refreshRes.message))
+                            }
+                            return@launch
+                        }
+                        is AuthResult.LockedOut -> {
+                            val unlockAt = System.currentTimeMillis() + refreshRes.remainingSeconds * 1000L
+                            authSessionManager.onLockedOut(studentId.ifBlank { null }, unlockAt)
+                            if (emitEvents) {
+                                _syncEvents.tryEmit(SyncUiEvent.Error(refreshRes.message))
+                            }
+                            return@launch
+                        }
+                        is AuthResult.OcrExhausted -> {
+                            authSessionManager.onReauthRequired(studentId, ReauthReason.OCR_EXHAUSTED)
+                            if (emitEvents) {
+                                _syncEvents.tryEmit(SyncUiEvent.AuthExpired(refreshRes.message))
+                            }
+                            return@launch
+                        }
+                        is AuthResult.NetworkError -> {
+                            if (emitEvents) {
+                                _syncEvents.tryEmit(SyncUiEvent.Error(refreshRes.message))
+                            }
+                            return@launch
+                        }
+                        is AuthResult.EmptyInput -> {
+                            authSessionManager.onReauthRequired(studentId, ReauthReason.INVALID_CREDENTIALS)
+                            if (emitEvents) {
+                                _syncEvents.tryEmit(SyncUiEvent.Error(refreshRes.message))
+                            }
+                            return@launch
+                        }
+                    }
+                }
+
                 val result = dataSyncCoordinator.syncAllData()
                 if (emitEvents) {
                     emitSyncEvent(result)
@@ -288,8 +424,22 @@ class AuthViewModel(
     }
 
     fun checkSmartSync(displayVersionCode: Long) {
-        if (!authSessionManager.isAuthenticated()) return
+        authSessionManager.refreshLockoutStateIfExpired()
+        val session = authSessionManager.sessionState.value
+        val recoverableReauth = isRecoverableReauth(session) &&
+            authManager.secureStorage.hasSavedCredentials() &&
+            !authManager.lockoutManager.isLockedOut() &&
+            !authSessionManager.isAutoReloginCircuitBroken()
+
+        if (!authSessionManager.isAuthenticated() && !recoverableReauth) return
+
         viewModelScope.launch(dispatchers.io) {
+            if (recoverableReauth) {
+                if (isAutoReloginEnabledNow()) {
+                    triggerSync(emitEvents = false)
+                }
+                return@launch
+            }
             if (!authSessionManager.isAuthenticated()) return@launch
             val lastVersion = authManager.secureStorage.getLastAppVersionCode()
             val isUpgrade = lastVersion > 0 && displayVersionCode > lastVersion

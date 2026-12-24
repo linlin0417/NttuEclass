@@ -17,6 +17,7 @@ import tw.edu.irika.nttueclass.data.remote.parser.CourseHtmlParser
 import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.model.AcademicTermHelper
 import tw.edu.irika.nttueclass.domain.model.Course
+import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -244,13 +245,14 @@ class CourseRepository @Inject constructor(
                     }
                 } else 0
 
-            val pendingCount = idMatchedTasks.count { !it.isSubmitted && !it.isIgnored } +
+            val pendingCount = idMatchedTasks.count { !it.isSubmitted && !it.isIgnored && it.type != TaskType.EXAM.name } +
                 if (courseName.isNotBlank()) {
                     tasks.count { task ->
                         val taskName = task.courseName.trim()
                         task.courseId != course.id &&
                             !task.isSubmitted &&
                             !task.isIgnored &&
+                            task.type != TaskType.EXAM.name &&
                             taskName.isNotBlank() &&
                             (taskName.contains(courseName) || courseName.contains(taskName))
                     }

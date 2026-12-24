@@ -17,6 +17,7 @@ import tw.edu.irika.nttueclass.MainActivity
 import tw.edu.irika.nttueclass.R
 import tw.edu.irika.nttueclass.domain.model.Announcement
 import tw.edu.irika.nttueclass.domain.model.TaskItem
+import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.domain.model.TimetableSlot
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -138,7 +139,13 @@ open class NotificationHelper @Inject constructor(
             )
 
             val isUrgent = milestoneHours <= 3 || task.remainingHours <= 3L
-            val prefix = if (isUrgent) "【即將截止預警】" else "【作業繳交提醒】"
+            val typeLabel = when (task.type) {
+                TaskType.QUIZ -> "線上測驗"
+                TaskType.QUESTIONNAIRE -> "問卷"
+                TaskType.EXAM -> "考試"
+                TaskType.ASSIGNMENT -> "作業"
+            }
+            val prefix = if (isUrgent) "【${typeLabel}即將截止】" else "【${typeLabel}提醒】"
             val remainingText = if (task.remainingHours <= 0L) {
                 "剩餘不到 1 小時"
             } else {
@@ -153,9 +160,72 @@ open class NotificationHelper @Inject constructor(
                 .setContentText("${task.title}（$remainingText）")
                 .setStyle(
                     NotificationCompat.BigTextStyle().bigText(
-                        "項目：${task.title}\n課程：${task.courseName}\n截止時間：${task.dueDateTime}\n狀態：$remainingText，請及早繳交以確保成績權益！"
+                        "項目：${task.title}\n課程：${task.courseName}\n截止時間：${task.dueDateTime}\n狀態：$remainingText，請及早完成以確保成績權益！"
                     )
                 )
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .build()
+
+            notifySafe(notificationId, notification)
+        } catch (_: Exception) {
+        }
+    }
+
+    open fun showExamReminderNotification(
+        exam: TaskItem,
+        offsetMinutes: Int
+    ) {
+        try {
+            val notificationId = examReminderId(exam.id, offsetMinutes)
+            val pendingIntent = createContentIntent(
+                requestCode = notificationId,
+                route = ROUTE_TASK_CALENDAR,
+                courseId = exam.courseId.takeIf { it.isNotBlank() }
+            )
+
+            val prefix = when {
+                offsetMinutes <= 60 -> "【考前 1 小時提醒】"
+                offsetMinutes <= 24 * 60 -> "【明日考試提醒】"
+                else -> "【考前倒數提醒】"
+            }
+            val titleText = buildString {
+                append(prefix)
+                if (exam.courseName.isNotBlank()) {
+                    append(exam.courseName)
+                } else {
+                    append(exam.title)
+                }
+            }
+            val timeRange = exam.formatExamTimeDisplay()
+            val dateTimeSummary = listOf(exam.dueDateTime, timeRange)
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+                .trim()
+                .ifBlank { "請確認考試時間" }
+            val contentSummary = buildString {
+                append(exam.title)
+                if (exam.location.isNotBlank()) {
+                    append("｜")
+                    append(exam.location)
+                }
+            }
+            val bigText = buildString {
+                append("考試：${exam.title}\n")
+                if (exam.courseName.isNotBlank()) append("課程：${exam.courseName}\n")
+                append("時間：$dateTimeSummary\n")
+                if (exam.location.isNotBlank()) append("地點：${exam.location}\n")
+                if (exam.content.isNotBlank()) append("範圍備註：${exam.content}")
+            }.trimEnd()
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_TASK_ALERT)
+                .setSmallIcon(R.drawable.ic_stat_notification)
+                .setColor(ContextCompat.getColor(context, R.color.notification_accent))
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setContentTitle(titleText)
+                .setContentText(contentSummary)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
@@ -329,6 +399,7 @@ open class NotificationHelper @Inject constructor(
 
         const val ROUTE_DASHBOARD = "dashboard"
         const val ROUTE_TIMETABLE = "timetable"
+        const val ROUTE_TASK_CALENDAR = "task_calendar"
         const val ROUTE_COURSES = "courses"
         const val ROUTE_TASKS = "tasks"
 
@@ -343,5 +414,8 @@ open class NotificationHelper @Inject constructor(
 
         fun taskAlertId(taskId: String, milestoneHours: Int): Int =
             50000 + ("${taskId}_$milestoneHours".hashCode() and 0x7FFF)
+
+        fun examReminderId(examId: String, offsetMinutes: Int): Int =
+            70000 + ("${examId}_$offsetMinutes".hashCode() and 0x7FFF)
     }
 }

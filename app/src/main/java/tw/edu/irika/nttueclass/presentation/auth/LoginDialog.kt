@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.ui.motion.MotionExpandable
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
@@ -63,8 +65,13 @@ fun LoginDialog(
     onDismiss: () -> Unit
 ) {
     val uiState by authViewModel.uiState.collectAsStateWithLifecycle()
+    val appPrefs by authViewModel.appPreferences.collectAsStateWithLifecycle()
     val successState = uiState as? AuthUiState.Success
     val sessionState = successState?.sessionState ?: SessionState.LoggedOut
+
+    LaunchedEffect(Unit) {
+        authViewModel.refreshLockoutState()
+    }
 
     val prefillStudentId = when (sessionState) {
         is SessionState.ReauthRequired -> sessionState.studentId
@@ -234,6 +241,24 @@ fun LoginDialog(
                         color = StatusUrgent,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+
+                val canAutoRetry = sessionState is SessionState.ReauthRequired &&
+                    sessionState.reason != ReauthReason.INVALID_CREDENTIALS &&
+                    sessionState.reason != ReauthReason.AUTO_RELOGIN_DISABLED &&
+                    appPrefs.autoReloginEnabled &&
+                    !isLocked
+                MotionExpandable(visible = canAutoRetry) {
+                    TextButton(
+                        onClick = {
+                            authViewModel.silentRefresh { ok ->
+                                if (ok) onLoginSuccess(studentId)
+                            }
+                        },
+                        enabled = !isLoading
+                    ) {
+                        Text("使用已儲存密碼自動重新登入")
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

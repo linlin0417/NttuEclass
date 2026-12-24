@@ -18,6 +18,7 @@ import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.domain.model.Announcement
 import tw.edu.irika.nttueclass.domain.model.TaskItem
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
+import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.domain.repository.IDataSyncCoordinator
 import tw.edu.irika.nttueclass.notification.ClassReminderPlanner
 import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
@@ -83,7 +84,8 @@ class EclassSyncWorker @AssistedInject constructor(
             nowMillis: Long = System.currentTimeMillis(),
             isQuietNow: (NotificationPreferences) -> Boolean = { QuietHoursEvaluator.isQuietNow(it) }
         ): Result {
-            // 1. 前置判斷：未登入時立即取消定期同步並結束，避免背景耗電與錯誤通知
+            // 1. 前置判斷：先檢查本地鎖定是否已到期，未登入時立即取消定期同步並結束
+            authSessionManager.refreshLockoutStateIfExpired()
             if (!authSessionManager.isAuthenticated()) {
                 onCancelPeriodicSync()
                 return Result.success()
@@ -170,7 +172,7 @@ class EclassSyncWorker @AssistedInject constructor(
             if (notifPrefs.taskAlertEnabled && notifPrefs.taskAlertMilestonesHours.isNotEmpty()) {
                 val tasks = taskDao.getAllTasksList()
                     .map { it.toDomain() }
-                    .filter { !it.isSubmitted && !it.isIgnored }
+                    .filter { !it.isSubmitted && !it.isIgnored && !it.isManual && it.type != TaskType.EXAM }
 
                 for (task in tasks) {
                     val (remainingHours, status) = if (task.dueDateTime.isNotBlank()) {

@@ -222,6 +222,10 @@ open class SecureCredentialStorage {
         }
     }
 
+    fun hasSavedCredentials(): Boolean {
+        return isLoggedIn() && !getStudentId().isNullOrBlank() && !getPassword().isNullOrBlank()
+    }
+
     fun clearCredentials() {
         synchronized(cacheLock) {
             cachedStudentId = null

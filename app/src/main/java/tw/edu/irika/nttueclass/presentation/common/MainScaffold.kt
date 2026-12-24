@@ -57,6 +57,7 @@ import kotlinx.coroutines.launch
 import tw.edu.irika.nttueclass.BuildConfig
 import tw.edu.irika.nttueclass.DeepLinkTarget
 import tw.edu.irika.nttueclass.data.local.preferences.ThemeMode
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.notification.NotificationHelper
 import tw.edu.irika.nttueclass.presentation.auth.AuthUiState
@@ -276,10 +277,10 @@ fun MainScaffold(
     val onDismissLogin: () -> Unit = remember { { showLoginDialog = false } }
     val onOpenLogout: () -> Unit = remember { { showLogoutDialog = true } }
     val onDismissLogout: () -> Unit = remember { { showLogoutDialog = false } }
-    val onLogoutConfirm: () -> Unit = remember(authViewModel) {
-        {
+    val onLogoutConfirm: (Boolean) -> Unit = remember(authViewModel) {
+        { clearManualData ->
             showLogoutDialog = false
-            authViewModel.logout()
+            authViewModel.logout(clearManualData = clearManualData)
         }
     }
     val onLoginSuccess: (String) -> Unit = remember {
@@ -308,6 +309,9 @@ fun MainScaffold(
             }
             route == NotificationHelper.ROUTE_TIMETABLE -> {
                 selectTopLevelTab(Screen.Timetable.route, null)
+            }
+            route == NotificationHelper.ROUTE_TASK_CALENDAR -> {
+                selectTopLevelTab(Screen.TaskCalendar.route, null)
             }
             route == NotificationHelper.ROUTE_TASKS -> {
                 selectTopLevelTab(Screen.Tasks.route, null)
@@ -413,7 +417,14 @@ private fun SmartSyncEffect(
     displayVersionCode: Long
 ) {
     val sessionState by authViewModel.sessionState.collectAsStateWithLifecycle()
-    val isLoggedIn = sessionState is SessionState.Authenticated || sessionState is SessionState.Refreshing
+    val appPrefs by authViewModel.appPreferences.collectAsStateWithLifecycle()
+    val canAutoRecover = sessionState is SessionState.ReauthRequired &&
+        ((sessionState as SessionState.ReauthRequired).reason == ReauthReason.SESSION_EXPIRED ||
+            (sessionState as SessionState.ReauthRequired).reason == ReauthReason.OCR_EXHAUSTED) &&
+        appPrefs.autoReloginEnabled
+    val isLoggedIn = sessionState is SessionState.Authenticated ||
+        sessionState is SessionState.Refreshing ||
+        canAutoRecover
     LaunchedEffect(isLoggedIn, displayVersionCode) {
         if (isLoggedIn) {
             authViewModel.checkSmartSync(displayVersionCode)
@@ -440,8 +451,15 @@ private fun MainTopChrome(
     if (!isOnMainTabs) return
 
     val sessionState by authViewModel.sessionState.collectAsStateWithLifecycle()
+    val appPrefs by authViewModel.appPreferences.collectAsStateWithLifecycle()
     val isSyncing by authViewModel.isSyncing.collectAsStateWithLifecycle()
-    val isLoggedIn = sessionState is SessionState.Authenticated || sessionState is SessionState.Refreshing
+    val canAutoRecover = sessionState is SessionState.ReauthRequired &&
+        ((sessionState as SessionState.ReauthRequired).reason == ReauthReason.SESSION_EXPIRED ||
+            (sessionState as SessionState.ReauthRequired).reason == ReauthReason.OCR_EXHAUSTED) &&
+        appPrefs.autoReloginEnabled
+    val isLoggedIn = sessionState is SessionState.Authenticated ||
+        sessionState is SessionState.Refreshing ||
+        canAutoRecover
     val currentScreen = remember(selectedTabRoute) {
         when (selectedTabRoute) {
             Screen.Timetable.route -> Screen.Timetable
@@ -463,7 +481,17 @@ private fun MainTopChrome(
         )
         SessionBanner(
             sessionState = sessionState,
-            onReauthClick = onOpenLogin
+            onReauthClick = onOpenLogin,
+            onAutoRetryClick = if (appPrefs.autoReloginEnabled) {
+                {
+                    authViewModel.silentRefresh { ok ->
+                        if (!ok) onOpenLogin()
+                    }
+                }
+            } else {
+                null
+            },
+            onLockoutExpired = authViewModel::refreshLockoutState
         )
     }
 }
@@ -787,7 +815,7 @@ private fun MainDialogLayer(
     authViewModel: AuthViewModel,
     onLoginSuccess: (String) -> Unit,
     onDismissLogin: () -> Unit,
-    onLogoutConfirm: () -> Unit,
+    onLogoutConfirm: (Boolean) -> Unit,
     onDismissLogout: () -> Unit
 ) {
     if (!showLoginDialog && !showLogoutDialog) return

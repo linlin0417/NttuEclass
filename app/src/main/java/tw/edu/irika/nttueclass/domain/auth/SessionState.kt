@@ -32,8 +32,9 @@ interface IAuthSessionManager {
     fun onReauthRequired(studentId: String, reason: ReauthReason)
     fun onLockedOut(studentId: String?, unlockAtMillis: Long)
     fun onLoggedOut()
+    fun refreshLockoutStateIfExpired(): Boolean = false
 }
 
 interface ILogoutCoordinator {
-    suspend fun logout()
+    suspend fun logout(clearManualData: Boolean = false)
 }

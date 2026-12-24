@@ -27,6 +27,7 @@ import tw.edu.irika.nttueclass.data.local.preferences.ThemeMode
 import tw.edu.irika.nttueclass.data.local.security.SecureCredentialStorage
 import tw.edu.irika.nttueclass.di.DispatcherProvider
 import tw.edu.irika.nttueclass.domain.auth.IAuthSessionManager
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
 import tw.edu.irika.nttueclass.pass.crypto.NttuCryptoManager
@@ -162,6 +163,15 @@ class SettingsViewModel(
     fun setAutoReloginEnabled(enabled: Boolean) {
         viewModelScope.launch(dispatchers.io) {
             prefsRepository.setAutoReloginEnabled(enabled)
+            if (enabled) {
+                val current = authSessionManager.sessionState.value
+                if (current is SessionState.ReauthRequired &&
+                    current.reason == ReauthReason.AUTO_RELOGIN_DISABLED &&
+                    storage.hasSavedCredentials()
+                ) {
+                    authSessionManager.onRefreshSucceeded(current.studentId)
+                }
+            }
         }
     }
 

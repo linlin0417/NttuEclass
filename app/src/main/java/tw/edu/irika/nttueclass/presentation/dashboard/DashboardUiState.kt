@@ -30,6 +30,18 @@ data class DashboardTaskSummary(
 )
 
 @Immutable
+data class DashboardExamSummary(
+    val id: String,
+    val courseName: String,
+    val title: String,
+    val dueDateTime: String,
+    val timeRange: String,
+    val location: String,
+    val daysRemaining: Long,
+    val countdownLabel: String
+)
+
+@Immutable
 data class DashboardNoticeSummary(
     val id: String,
     val courseName: String,
@@ -52,6 +64,7 @@ sealed interface DashboardUiState {
         val todayClasses: ImmutableList<DashboardClassCard> = persistentListOf(),
         val isScheduleEmpty: Boolean = true,
         val urgentTask: DashboardTaskSummary? = null,
+        val upcomingExams: ImmutableList<DashboardExamSummary> = persistentListOf(),
         val hasTasks: Boolean = false,
         val latestNotices: ImmutableList<DashboardNoticeSummary> = persistentListOf(),
         val isSyncing: Boolean = false

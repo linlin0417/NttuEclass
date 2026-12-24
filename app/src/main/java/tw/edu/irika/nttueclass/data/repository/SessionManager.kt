@@ -163,9 +163,6 @@ open class SessionManager private constructor(
             if (response.code == 401 || response.code == 403 || ResponseAuthClassifier.isLoginUrl(finalUrl)) {
                 return@use AttemptResult(isAuthFailure = true)
             }
-            if (ResponseAuthClassifier.isAuthFailure(response.code, url, finalUrl, "")) {
-                return@use AttemptResult(isAuthFailure = true)
-            }
             try {
                 AttemptResult(isAuthFailure = false, value = responseHandler(response, finalUrl))
             } catch (_: AuthRedirectSignal) {
@@ -175,6 +172,7 @@ open class SessionManager private constructor(
     }
 
     private suspend fun ensureRefreshedSession(failedEpoch: Long) {
+        authSessionManager.refreshLockoutStateIfExpired()
         val studentId = storage.getStudentId().orEmpty()
         if (!storage.isLoggedIn()) {
             throw SessionExpiredException("尚未登入學校學園系統")

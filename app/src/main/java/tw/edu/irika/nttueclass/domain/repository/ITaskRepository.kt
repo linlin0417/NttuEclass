@@ -10,4 +10,6 @@ interface ITaskRepository {
     suspend fun fetchTaskDetail(id: String): Result<TaskItem> =
         Result.failure(UnsupportedOperationException("Not implemented"))
     suspend fun setTaskIgnored(id: String, ignored: Boolean) {}
+    suspend fun upsertManualExam(exam: TaskItem) {}
+    suspend fun deleteManualExam(id: String) {}
 }

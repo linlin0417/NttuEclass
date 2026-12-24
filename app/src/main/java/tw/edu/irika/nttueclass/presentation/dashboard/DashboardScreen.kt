@@ -57,9 +57,12 @@ import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.ui.motion.DashboardSkeleton
 import tw.edu.irika.nttueclass.ui.motion.pressScaleFeedback
+import tw.edu.irika.nttueclass.ui.theme.CalendarExamDark
+import tw.edu.irika.nttueclass.ui.theme.CalendarExamLight
 import tw.edu.irika.nttueclass.ui.theme.StatusSuccess
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
 import tw.edu.irika.nttueclass.ui.theme.StatusWarning
+import androidx.compose.ui.graphics.luminance
 
 private const val COURSES_ANNOUNCEMENTS_TAB = 1
 
@@ -168,6 +171,7 @@ fun DashboardScreen(
 
                     UrgentTasksCard(
                         urgentTask = state.urgentTask,
+                        upcomingExams = state.upcomingExams,
                         hasTasks = state.hasTasks,
                         onClick = onNavigateToTasks,
                         onOpenCalendar = onNavigateToTaskCalendar
@@ -514,11 +518,15 @@ private fun NttuPassBanner(
 @Composable
 private fun UrgentTasksCard(
     urgentTask: DashboardTaskSummary?,
+    upcomingExams: ImmutableList<DashboardExamSummary>,
     hasTasks: Boolean,
     onClick: () -> Unit,
     onOpenCalendar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val bgColor = MaterialTheme.colorScheme.background
+    val isDark = remember(bgColor) { bgColor.luminance() <= 0.5f }
+    val examAccent = if (isDark) CalendarExamDark else CalendarExamLight
     val interactionSource = remember { MutableInteractionSource() }
     Card(
         onClick = onClick,
@@ -541,14 +549,18 @@ private fun UrgentTasksCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = if (urgentTask != null) Icons.Default.Warning else Icons.Default.CheckCircle,
+                        imageVector = if (urgentTask != null || upcomingExams.isNotEmpty()) Icons.Default.Warning else Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = if (urgentTask != null) StatusUrgent else StatusSuccess,
+                        tint = when {
+                            urgentTask != null -> StatusUrgent
+                            upcomingExams.isNotEmpty() -> examAccent
+                            else -> StatusSuccess
+                        },
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "待辦作業",
+                        text = "近期作業與考試",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -569,7 +581,7 @@ private fun UrgentTasksCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.CalendarMonth,
-                                contentDescription = "功課繳交日曆",
+                                contentDescription = "作業・測驗・考試",
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -590,7 +602,69 @@ private fun UrgentTasksCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            if (upcomingExams.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    upcomingExams.forEach { exam ->
+                        Surface(
+                            color = examAccent.copy(alpha = if (isDark) 0.16f else 0.09f),
+                            shape = URGENT_TASK_INNER_SHAPE,
+                            border = BorderStroke(1.dp, examAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenCalendar)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (exam.courseName.isNotBlank()) "${exam.courseName} · ${exam.title}" else exam.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sub = buildList {
+                                        if (exam.dueDateTime.isNotBlank()) add(exam.dueDateTime)
+                                        if (exam.timeRange.isNotBlank() && !exam.dueDateTime.contains(exam.timeRange)) add(exam.timeRange)
+                                        if (exam.location.isNotBlank()) add(exam.location)
+                                    }.joinToString(" · ")
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    color = examAccent.copy(alpha = 0.2f),
+                                    shape = STATUS_BADGE_SHAPE
+                                ) {
+                                    Text(
+                                        text = exam.countdownLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = examAccent,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             when {
                 !hasTasks -> {
@@ -603,7 +677,11 @@ private fun UrgentTasksCard(
 
                 urgentTask == null -> {
                     Text(
-                        text = "目前無待繳項目",
+                        text = if (upcomingExams.isNotEmpty()) {
+                            "目前無待繳作業或測驗"
+                        } else {
+                            "目前無待繳項目"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -330,4 +330,32 @@ class EclassSyncWorkerLogicTest {
 
         assertTrue(h.taskAlerts.isEmpty())
     }
+
+    @Test
+    fun taskAlertSkipsManualExamsToAvoidDuplicateWithLocalAlarm() = runTest {
+        val h = Harness()
+        h.tasks.add(
+            TaskEntity(
+                id = "manual_exam_1",
+                courseId = "c1",
+                courseName = "演算法",
+                title = "期中考",
+                type = "EXAM",
+                dueDateTime = "",
+                remainingHours = 12L,
+                status = "URGENT",
+                score = null,
+                isSubmitted = false,
+                isManual = true
+            )
+        )
+
+        val prefs = NotificationPreferences(
+            taskAlertEnabled = true,
+            taskAlertMilestonesHours = setOf(72, 24, 3)
+        )
+        h.run(notifPrefs = prefs)
+
+        assertTrue(h.taskAlerts.isEmpty())
+    }
 }

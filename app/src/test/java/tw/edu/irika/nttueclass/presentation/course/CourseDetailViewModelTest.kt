@@ -353,10 +353,37 @@ class CourseDetailViewModelTest {
         assertEquals(1, state.taskCounts.ignored)
         assertEquals(listOf("t1"), state.filteredCourseTasks.map { it.id })
 
-        viewModel.onTaskTypeFilterSelect(4)
+        viewModel.onTaskTypeFilterSelect(5)
         runCurrent()
         state = viewModel.uiState.value as CourseDetailUiState.Success
         assertEquals(listOf("t2"), state.filteredCourseTasks.map { it.id })
+
+        job.cancel()
+    }
+
+    @Test
+    fun testExamSeparatedFromQuizInCourseTaskCounts() = runTest {
+        val course = Course("101", "CS101", "系統程式", "陳老師", "E101", 3, "115-1")
+        fakeCourseRepo.coursesFlow.value = listOf(course)
+        val quiz = TaskItem("q1", "101", "系統程式", "小考", TaskType.QUIZ, "2026/12/25", 40, TaskStatus.WARNING)
+        val exam = TaskItem("e1", "101", "系統程式", "期中考", TaskType.EXAM, "2026/12/28", 120, TaskStatus.PENDING, isManual = true)
+        fakeTaskRepo.tasksFlow.value = listOf(quiz, exam)
+
+        val viewModel = createViewModel("101")
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect()
+        }
+        runCurrent()
+
+        var state = viewModel.uiState.value as CourseDetailUiState.Success
+        assertEquals(2, state.taskCounts.all)
+        assertEquals(1, state.taskCounts.quiz)
+        assertEquals(1, state.taskCounts.exam)
+
+        viewModel.onTaskTypeFilterSelect(3)
+        runCurrent()
+        state = viewModel.uiState.value as CourseDetailUiState.Success
+        assertEquals(listOf("e1"), state.filteredCourseTasks.map { it.id })
 
         job.cancel()
     }

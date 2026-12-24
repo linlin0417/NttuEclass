@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -59,6 +60,8 @@ import tw.edu.irika.nttueclass.domain.model.CourseMaterial
 import tw.edu.irika.nttueclass.domain.model.MaterialType
 import tw.edu.irika.nttueclass.domain.model.TaskStatus
 import tw.edu.irika.nttueclass.domain.model.TaskType
+import tw.edu.irika.nttueclass.presentation.calendar.AddEditExamDialog
+import tw.edu.irika.nttueclass.presentation.calendar.formatReminderOffsetsSummary
 import tw.edu.irika.nttueclass.presentation.common.ItemDetailSheet
 import tw.edu.irika.nttueclass.presentation.common.safeOpenLocalFile
 import tw.edu.irika.nttueclass.presentation.common.safeOpenUrl
@@ -140,6 +143,16 @@ fun CourseDetailScreen(
                         }
                     } else {
                         snackbarHostState.showSnackbar("已還原「${event.task.title}」")
+                    }
+                }
+                is CourseDetailEvent.ExamDeleted -> {
+                    val action = snackbarHostState.showSnackbar(
+                        message = "已刪除考試「${event.exam.title}」",
+                        actionLabel = "復原",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (action == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreExam(event.exam)
                     }
                 }
                 is CourseDetailEvent.CourseDeleted -> {
@@ -371,6 +384,18 @@ fun CourseDetailScreen(
                                     contentDescription = "新增本機教材或筆記"
                                 )
                             }
+                        } else if (state.selectedTab == 2) {
+                            FloatingActionButton(
+                                onClick = viewModel::openAddExamDialog,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "新增課程考試"
+                                )
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxSize()
@@ -485,6 +510,7 @@ fun CourseDetailScreen(
                                         selectedTypeFilter = state.taskTypeFilter,
                                         onTypeFilterSelect = { viewModel.onTaskTypeFilterSelect(it) },
                                         onSelectTask = { viewModel.openTaskDetail(it) },
+                                        onEditExam = { viewModel.openEditExamDialog(it) },
                                         onToggleIgnoreTask = { task -> viewModel.setTaskIgnored(task, !task.isIgnored) },
                                         onSync = { viewModel.syncTasks(course.name) },
                                         isManualCourse = state.isManualCourse
@@ -533,43 +559,69 @@ fun CourseDetailScreen(
                     )
                 }
 
-                // 作業/測驗/問卷詳情 Sheet
+                // 作業/測驗/考試/問卷詳情 Sheet
                 state.selectedTaskForDetail?.let { task ->
                     val typeName = when (task.type) {
                         TaskType.ASSIGNMENT -> "作業"
+                        TaskType.QUIZ -> "測驗"
+                        TaskType.EXAM -> "考試"
                         TaskType.QUESTIONNAIRE -> "問卷"
-                        TaskType.QUIZ, TaskType.EXAM -> "測驗"
                     }
                     val statusText = when {
                         task.isIgnored -> "已忽略"
+                        task.type == TaskType.EXAM && task.isPastExam -> "已結束"
+                        task.type == TaskType.EXAM -> "即將考試"
                         task.isSubmitted -> "已繳交"
                         task.status == TaskStatus.OVERDUE -> "未繳交 (已逾期)"
                         else -> "未繳交"
                     }
+                    val timeDisplay = task.formatExamTimeDisplay()
                     val subtitle = buildList {
                         add(typeName)
-                        add(if (task.dueDateTime.isNotBlank()) "截止：${task.dueDateTime}" else "無具體期限")
+                        if (task.dueDateTime.isNotBlank()) {
+                            add(if (task.type == TaskType.EXAM) "日期：${task.dueDateTime}" else "截止：${task.dueDateTime}")
+                        } else {
+                            add("無具體期限")
+                        }
+                        if (timeDisplay.isNotBlank()) add("時間：$timeDisplay")
+                        if (task.location.isNotBlank()) add("地點：${task.location}")
                         add(statusText)
                         task.score?.takeIf { it.isNotBlank() }?.let { add("成績：$it") }
                     }.joinToString(" · ")
+
+                    val detailContent = if (task.isManual) {
+                        buildString {
+                            if (task.content.isNotBlank()) {
+                                append(task.content)
+                                append("\n\n")
+                            }
+                            append("考前提醒：${formatReminderOffsetsSummary(task.reminderOffsetsMinutes)}")
+                        }
+                    } else {
+                        task.content.ifBlank { "無詳細說明。" }
+                    }
 
                     val path = when (task.type) {
                         TaskType.ASSIGNMENT -> "homeworkList"
                         TaskType.QUESTIONNAIRE -> "questionnaireList"
                         TaskType.QUIZ, TaskType.EXAM -> "examList"
                     }
-                    val externalUrl = task.url.ifBlank {
-                        if (!state.isManualCourse) {
-                            "${NttuHttpClient.BASE_URL}/course/$path/${course.id}"
-                        } else {
-                            null
+                    val externalUrl = if (task.isManual) {
+                        null
+                    } else {
+                        task.url.ifBlank {
+                            if (!state.isManualCourse) {
+                                "${NttuHttpClient.BASE_URL}/course/$path/${course.id}"
+                            } else {
+                                null
+                            }
                         }
                     }
 
                     ItemDetailSheet(
                         title = task.title,
                         subtitle = subtitle,
-                        content = task.content.ifBlank { "無詳細說明。" },
+                        content = detailContent,
                         attachments = state.selectedTaskAttachments,
                         isLoading = state.isLoadingTaskDetail,
                         externalUrl = externalUrl,
@@ -582,12 +634,36 @@ fun CourseDetailScreen(
                                 }
                             }
                         },
-                        secondaryActionLabel = if (task.isIgnored) "取消忽略" else "忽略此項目",
-                        secondaryActionIcon = if (task.isIgnored) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        secondaryActionLabel = when {
+                            task.isManual -> "編輯考試"
+                            task.isIgnored -> "取消忽略"
+                            else -> "忽略此項目"
+                        },
+                        secondaryActionIcon = when {
+                            task.isManual -> Icons.Default.Edit
+                            task.isIgnored -> Icons.Default.Visibility
+                            else -> Icons.Default.VisibilityOff
+                        },
                         onSecondaryAction = {
-                            viewModel.setTaskIgnored(task, !task.isIgnored)
-                            viewModel.selectTaskForDetail(null)
+                            if (task.isManual) {
+                                viewModel.openEditExamDialog(task)
+                            } else {
+                                viewModel.setTaskIgnored(task, !task.isIgnored)
+                                viewModel.selectTaskForDetail(null)
+                            }
                         }
+                    )
+                }
+
+                // 手動新增/編輯課程考試對話框
+                if (state.showExamDialog) {
+                    AddEditExamDialog(
+                        initialExam = state.editingExam,
+                        preselectedCourse = course,
+                        courses = kotlinx.collections.immutable.persistentListOf(course),
+                        onSave = viewModel::saveManualExam,
+                        onDelete = viewModel::deleteManualExam,
+                        onDismiss = viewModel::dismissExamDialog
                     )
                 }
 

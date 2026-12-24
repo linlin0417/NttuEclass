@@ -23,25 +23,65 @@ import tw.edu.irika.nttueclass.domain.model.TaskType
 import tw.edu.irika.nttueclass.domain.model.encodeAttachments
 import tw.edu.irika.nttueclass.domain.repository.ICourseRepository
 import tw.edu.irika.nttueclass.domain.repository.ITaskRepository
+import tw.edu.irika.nttueclass.notification.ExamReminderScheduler
 import java.io.IOException
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
 
 @Singleton
-class TaskRepository @Inject constructor(
+class TaskRepository private constructor(
     private val taskDao: TaskDao,
     private val courseDao: CourseDao,
     private val sessionManager: SessionManager,
     private val storage: SecureCredentialStorage,
     private val courseRepositoryProvider: Provider<ICourseRepository>,
+    private val examReminderScheduler: ExamReminderScheduler?,
     private val dispatchers: DispatcherProvider
 ) : ITaskRepository {
+
+    @Inject
+    constructor(
+        taskDao: TaskDao,
+        courseDao: CourseDao,
+        sessionManager: SessionManager,
+        storage: SecureCredentialStorage,
+        courseRepositoryProvider: Provider<ICourseRepository>,
+        dispatchers: DispatcherProvider,
+        examReminderScheduler: ExamReminderScheduler
+    ) : this(
+        taskDao,
+        courseDao,
+        sessionManager,
+        storage,
+        courseRepositoryProvider,
+        examReminderScheduler,
+        dispatchers
+    )
+
+    internal constructor(
+        taskDao: TaskDao,
+        courseDao: CourseDao,
+        sessionManager: SessionManager,
+        storage: SecureCredentialStorage,
+        courseRepositoryProvider: Provider<ICourseRepository>,
+        dispatchers: DispatcherProvider
+    ) : this(
+        taskDao,
+        courseDao,
+        sessionManager,
+        storage,
+        courseRepositoryProvider,
+        null,
+        dispatchers
+    )
 
     override fun getTasksStream(): Flow<List<TaskItem>> {
         return taskDao.getAllTasks()
             .map { list ->
-                if (!storage.isLoggedIn()) emptyList() else list.map { it.toDomain() }
+                val domainList = list.map { it.toDomain() }
+                if (!storage.isLoggedIn()) domainList.filter { it.isManual } else domainList
             }
             .flowOn(dispatchers.io)
     }
@@ -88,9 +128,15 @@ class TaskRepository @Inject constructor(
         }
 
         if (allTasks.isNotEmpty()) {
-            val merged = mergePreservingDetails(allTasks, existingById)
-            taskDao.deleteAll()
-            taskDao.insertAll(merged)
+            val manualIds = existingById.values
+                .filter { it.isManual }
+                .map { it.id }
+                .toSet()
+            val merged = mergePreservingDetails(allTasks.filterNot { it.id in manualIds }, existingById)
+            taskDao.deleteSyncedOnly()
+            if (merged.isNotEmpty()) {
+                taskDao.insertAll(merged)
+            }
             return@withContext true
         }
         false
@@ -176,6 +222,51 @@ class TaskRepository @Inject constructor(
 
     override suspend fun setTaskIgnored(id: String, ignored: Boolean) = withContext(dispatchers.io) {
         taskDao.setIgnored(id, ignored)
+        runCatching {
+            val updated = taskDao.getById(id)?.toDomain()
+            if (updated != null && updated.isManual && updated.type == TaskType.EXAM) {
+                if (ignored) {
+                    examReminderScheduler?.cancelExamReminders(id)
+                } else {
+                    examReminderScheduler?.scheduleExamReminders(updated)
+                }
+            }
+        }
+        runCatching { courseRepositoryProvider.get().updateCourseCounters() }
+        Unit
+    }
+
+    override suspend fun upsertManualExam(exam: TaskItem) = withContext(dispatchers.io) {
+        val resolvedId = exam.id.ifBlank { "manual_exam_${UUID.randomUUID()}" }
+        val normalizedDue = TaskItem.normalizeDueDate(exam.dueDateTime.trim())
+        val calcTarget = if (exam.startTime.isNotBlank() && normalizedDue.isNotBlank() && !normalizedDue.contains(":")) {
+            "$normalizedDue ${exam.startTime.trim()}"
+        } else {
+            normalizedDue
+        }
+        val (hours, status) = TaskItem.calculateRemainingHoursAndStatus(calcTarget, isSubmitted = false)
+        val savedExam = exam.copy(
+            id = resolvedId,
+            type = TaskType.EXAM,
+            isManual = true,
+            isSubmitted = false,
+            dueDateTime = normalizedDue,
+            startTime = exam.startTime.trim(),
+            endTime = exam.endTime.trim(),
+            location = exam.location.trim(),
+            remainingHours = hours,
+            status = status,
+            reminderOffsetsMinutes = exam.reminderOffsetsMinutes.filter { it > 0 }.distinct().sortedDescending()
+        )
+        taskDao.upsertTask(TaskEntity.fromDomain(savedExam))
+        runCatching { examReminderScheduler?.scheduleExamReminders(savedExam) }
+        runCatching { courseRepositoryProvider.get().updateCourseCounters() }
+        Unit
+    }
+
+    override suspend fun deleteManualExam(id: String) = withContext(dispatchers.io) {
+        runCatching { examReminderScheduler?.cancelExamReminders(id) }
+        taskDao.deleteById(id)
         runCatching { courseRepositoryProvider.get().updateCourseCounters() }
         Unit
     }

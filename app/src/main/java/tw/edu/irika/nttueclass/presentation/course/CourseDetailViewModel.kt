@@ -60,6 +60,7 @@ sealed interface CourseDetailEvent {
     ) : CourseDetailEvent
     data class OpenExternalUrl(val url: String, val noticeMessage: String? = null) : CourseDetailEvent
     data class TaskIgnoredChanged(val task: TaskItem, val ignored: Boolean) : CourseDetailEvent
+    data class ExamDeleted(val exam: TaskItem) : CourseDetailEvent
     data object CourseDeleted : CourseDetailEvent
 }
 
@@ -106,6 +107,8 @@ class CourseDetailViewModel @Inject constructor(
     private val _isSyncingTasks = MutableStateFlow(false)
     private val _isSyncingAnnouncements = MutableStateFlow(false)
     private val _showAddMaterialDialog = MutableStateFlow(false)
+    private val _showExamDialog = MutableStateFlow(false)
+    private val _editingExam = MutableStateFlow<TaskItem?>(null)
     private val _selectedAnnouncementForDetail = MutableStateFlow<Announcement?>(null)
     private val _isLoadingAnnouncementDetail = MutableStateFlow(false)
     private val _selectedTaskForDetail = MutableStateFlow<TaskItem?>(null)
@@ -153,6 +156,8 @@ class CourseDetailViewModel @Inject constructor(
         val isSyncingTasks: Boolean,
         val isSyncingAnnouncements: Boolean,
         val showAddMaterialDialog: Boolean,
+        val showExamDialog: Boolean,
+        val editingExam: TaskItem?,
         val selectedAnnouncementForDetail: Announcement?,
         val isLoadingAnnouncementDetail: Boolean,
         val selectedTaskForDetail: TaskItem?,
@@ -167,6 +172,10 @@ class CourseDetailViewModel @Inject constructor(
         _taskTypeFilter
     ) { tab, query, typeFilter, onlyDownloaded, taskFilter ->
         FilterControls(tab, query, typeFilter, onlyDownloaded, taskFilter)
+    }
+
+    private val examDialogControlsFlow = combine(_showExamDialog, _editingExam) { show, editing ->
+        show to editing
     }
 
     private val syncAndDialogControlsFlow = combine(
@@ -186,11 +195,15 @@ class CourseDetailViewModel @Inject constructor(
             Quad(ann, loadingAnn, task, loadingTask)
         }
     ) { s, d ->
+        s to d
+    }.combine(examDialogControlsFlow) { (s, d), e ->
         SyncAndDialogControls(
             isSyncingMaterials = s.a,
             isSyncingTasks = s.b,
             isSyncingAnnouncements = s.c,
             showAddMaterialDialog = s.d,
+            showExamDialog = e.first,
+            editingExam = e.second,
             selectedAnnouncementForDetail = d.a,
             isLoadingAnnouncementDetail = d.b,
             selectedTaskForDetail = d.c,
@@ -239,11 +252,13 @@ class CourseDetailViewModel @Inject constructor(
 
                 var assignmentCount = 0
                 var quizCount = 0
+                var examCount = 0
                 var questionnaireCount = 0
                 for (task in activeCourseTasks) {
                     when (task.type) {
                         TaskType.ASSIGNMENT -> assignmentCount++
-                        TaskType.QUIZ, TaskType.EXAM -> quizCount++
+                        TaskType.QUIZ -> quizCount++
+                        TaskType.EXAM -> examCount++
                         TaskType.QUESTIONNAIRE -> questionnaireCount++
                     }
                 }
@@ -251,15 +266,17 @@ class CourseDetailViewModel @Inject constructor(
                     all = activeCourseTasks.size,
                     assignment = assignmentCount,
                     quiz = quizCount,
+                    exam = examCount,
                     questionnaire = questionnaireCount,
                     ignored = ignoredCourseTasks.size
                 )
 
                 val filteredCourseTasks = when (filters.taskTypeFilter) {
                     1 -> activeCourseTasks.filter { it.type == TaskType.ASSIGNMENT }
-                    2 -> activeCourseTasks.filter { it.type == TaskType.QUIZ || it.type == TaskType.EXAM }
-                    3 -> activeCourseTasks.filter { it.type == TaskType.QUESTIONNAIRE }
-                    4 -> ignoredCourseTasks
+                    2 -> activeCourseTasks.filter { it.type == TaskType.QUIZ }
+                    3 -> activeCourseTasks.filter { it.type == TaskType.EXAM }
+                    4 -> activeCourseTasks.filter { it.type == TaskType.QUESTIONNAIRE }
+                    5 -> ignoredCourseTasks
                     else -> activeCourseTasks
                 }.toImmutableList()
 
@@ -307,6 +324,8 @@ class CourseDetailViewModel @Inject constructor(
                     isSyncingTasks = syncAndDialogs.isSyncingTasks,
                     isSyncingAnnouncements = syncAndDialogs.isSyncingAnnouncements,
                     showAddMaterialDialog = syncAndDialogs.showAddMaterialDialog,
+                    showExamDialog = syncAndDialogs.showExamDialog,
+                    editingExam = syncAndDialogs.editingExam,
                     selectedAnnouncementForDetail = syncAndDialogs.selectedAnnouncementForDetail,
                     selectedAnnouncementAttachments = (syncAndDialogs.selectedAnnouncementForDetail?.attachments ?: emptyList()).toImmutableList(),
                     isLoadingAnnouncementDetail = syncAndDialogs.isLoadingAnnouncementDetail,
@@ -362,7 +381,70 @@ class CourseDetailViewModel @Inject constructor(
     }
 
     fun onTaskTypeFilterSelect(filterIndex: Int) {
-        _taskTypeFilter.value = filterIndex.coerceIn(0, 4)
+        _taskTypeFilter.value = filterIndex.coerceIn(0, 5)
+    }
+
+    fun openAddExamDialog() {
+        _editingExam.value = null
+        _showExamDialog.value = true
+    }
+
+    fun openEditExamDialog(exam: TaskItem) {
+        _selectedTaskForDetail.value = null
+        _isLoadingTaskDetail.value = false
+        _editingExam.value = exam
+        _showExamDialog.value = true
+    }
+
+    fun dismissExamDialog() {
+        _showExamDialog.value = false
+        _editingExam.value = null
+    }
+
+    fun saveManualExam(exam: TaskItem) {
+        viewModelScope.launch {
+            try {
+                taskRepository.upsertManualExam(exam)
+                _showExamDialog.value = false
+                _editingExam.value = null
+                _events.send(CourseDetailEvent.ShowMessage(if (exam.id.isBlank()) "已新增考試「${exam.title}」" else "已更新考試「${exam.title}」"))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                emitErrorMessage("儲存考試失敗", e)
+            }
+        }
+    }
+
+    fun deleteManualExam(exam: TaskItem) {
+        viewModelScope.launch {
+            try {
+                taskRepository.deleteManualExam(exam.id)
+                _showExamDialog.value = false
+                _editingExam.value = null
+                if (_selectedTaskForDetail.value?.id == exam.id) {
+                    _selectedTaskForDetail.value = null
+                }
+                _events.send(CourseDetailEvent.ExamDeleted(exam))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                emitErrorMessage("刪除考試失敗", e)
+            }
+        }
+    }
+
+    fun restoreExam(exam: TaskItem) {
+        viewModelScope.launch {
+            try {
+                taskRepository.upsertManualExam(exam)
+                _events.send(CourseDetailEvent.ShowMessage("已復原考試「${exam.title}」"))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                emitErrorMessage("復原考試失敗", e)
+            }
+        }
     }
 
     fun setTaskIgnored(task: TaskItem, ignored: Boolean) {
@@ -429,6 +511,10 @@ class CourseDetailViewModel @Inject constructor(
 
     fun openTaskDetail(task: TaskItem) {
         _selectedTaskForDetail.value = task
+        if (task.isManual) {
+            _isLoadingTaskDetail.value = false
+            return
+        }
         _isLoadingTaskDetail.value = true
         viewModelScope.launch {
             try {

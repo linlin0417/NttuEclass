@@ -198,6 +198,23 @@ class FakeTaskRepository : ITaskRepository {
         if (shouldThrowError) throw IOException("Failed to update ignored state")
         tasksFlow.value = tasksFlow.value.map { if (it.id == id) it.copy(isIgnored = ignored) else it }
     }
+
+    override suspend fun upsertManualExam(exam: TaskItem) {
+        if (shouldThrowError) throw IOException("Failed to save manual exam")
+        val resolvedId = exam.id.ifBlank { "manual_exam_${tasksFlow.value.size + 1}" }
+        val saved = exam.copy(id = resolvedId, isManual = true)
+        val existingIdx = tasksFlow.value.indexOfFirst { it.id == resolvedId }
+        tasksFlow.value = if (existingIdx >= 0) {
+            tasksFlow.value.toMutableList().apply { set(existingIdx, saved) }
+        } else {
+            tasksFlow.value + saved
+        }
+    }
+
+    override suspend fun deleteManualExam(id: String) {
+        if (shouldThrowError) throw IOException("Failed to delete manual exam")
+        tasksFlow.value = tasksFlow.value.filterNot { it.id == id }
+    }
 }
 
 class FakeAnnouncementRepository : IAnnouncementRepository {
@@ -322,7 +339,7 @@ class FakeDataSyncCoordinator : IDataSyncCoordinator {
         return syncResult
     }
 
-    override suspend fun clearAllData() {
+    override suspend fun clearAllData(clearManualData: Boolean) {
         clearCalls++
     }
 

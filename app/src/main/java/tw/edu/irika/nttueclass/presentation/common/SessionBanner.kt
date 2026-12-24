@@ -18,12 +18,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.ui.motion.MotionExpandable
 import tw.edu.irika.nttueclass.ui.theme.StatusUrgent
@@ -38,11 +41,25 @@ private val LOCKOUT_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPatt
 fun SessionBanner(
     sessionState: SessionState,
     onReauthClick: () -> Unit,
+    onAutoRetryClick: (() -> Unit)? = null,
+    onLockoutExpired: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val visible = sessionState is SessionState.Refreshing ||
         sessionState is SessionState.ReauthRequired ||
         sessionState is SessionState.LockedOut
+
+    if (sessionState is SessionState.LockedOut) {
+        LaunchedEffect(sessionState.unlockAtMillis) {
+            val remainingMs = sessionState.unlockAtMillis - System.currentTimeMillis()
+            if (remainingMs <= 0L) {
+                onLockoutExpired()
+            } else {
+                delay(remainingMs)
+                onLockoutExpired()
+            }
+        }
+    }
 
     MotionExpandable(visible = visible, modifier = modifier.fillMaxWidth()) {
         when (sessionState) {
@@ -75,11 +92,19 @@ fun SessionBanner(
             }
 
             is SessionState.ReauthRequired -> {
+                val canAutoRetry = onAutoRetryClick != null &&
+                    (sessionState.reason == ReauthReason.SESSION_EXPIRED ||
+                        sessionState.reason == ReauthReason.OCR_EXHAUSTED)
+                val bannerText = if (canAutoRetry) {
+                    "學園連線已逾期，點此自動重新登入"
+                } else {
+                    "學園登入已失效，點此重新登入"
+                }
                 Surface(
                     color = StatusWarning.copy(alpha = 0.14f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onReauthClick)
+                        .clickable(onClick = if (canAutoRetry) onAutoRetryClick else onReauthClick)
                 ) {
                     Row(
                         modifier = Modifier
@@ -95,7 +120,7 @@ fun SessionBanner(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "學園登入已失效，點此重新登入",
+                            text = bannerText,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,

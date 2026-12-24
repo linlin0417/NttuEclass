@@ -80,7 +80,7 @@ class LogoutCoordinatorTest {
 
             override suspend fun syncAllData(): Result<SyncSummary> = Result.success(SyncSummary())
 
-            override suspend fun clearAllData() {
+            override suspend fun clearAllData(clearManualData: Boolean) {
                 recordAndMaybeThrow("clearAllData")
             }
         }

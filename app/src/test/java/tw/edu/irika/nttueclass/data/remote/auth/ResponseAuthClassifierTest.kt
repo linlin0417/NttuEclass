@@ -73,6 +73,23 @@ class ResponseAuthClassifierTest {
                 body = "<html><title>課程資訊</title></html>"
             )
         )
+        // Logged-in redirect to /course/info/* with positive authenticated marker is NOT an auth failure
+        val authedInfoHtml = """
+            <html>
+              <body>
+                <a href="/user/?action=mgr&mod=user&op=info">個人資訊</a>
+                <script>var ctx = {"logined":1};</script>
+              </body>
+            </html>
+        """.trimIndent()
+        assertFalse(
+            ResponseAuthClassifier.isAuthFailure(
+                statusCode = 200,
+                requestedUrl = "https://eclass2.nttu.edu.tw/course/questionnaireList/21187",
+                finalUrl = "https://eclass2.nttu.edu.tw/course/info/21187",
+                body = authedInfoHtml
+            )
+        )
     }
 
     @Test

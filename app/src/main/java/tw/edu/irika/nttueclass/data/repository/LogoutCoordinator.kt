@@ -26,14 +26,14 @@ class LogoutCoordinator @Inject constructor(
     private val dispatchers: DispatcherProvider
 ) : ILogoutCoordinator {
 
-    override suspend fun logout() {
+    override suspend fun logout(clearManualData: Boolean) {
         withContext(NonCancellable + dispatchers.io) {
             runCatching { dataSyncCoordinator.cancelActiveSync() }
             runCatching { syncWorkScheduler.cancelPeriodicSync() }
             runCatching { classReminderScheduler.cancelAllReminders() }
             runCatching { notificationHelper.cancelAllNotifications() }
             runCatching { authManager.logout() }
-            runCatching { dataSyncCoordinator.clearAllData() }
+            runCatching { dataSyncCoordinator.clearAllData(clearManualData = clearManualData) }
             runCatching { notifiedEventDao.deleteAll() }
             authSessionManager.onLoggedOut()
         }

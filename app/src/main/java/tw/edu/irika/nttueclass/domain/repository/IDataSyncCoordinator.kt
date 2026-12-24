@@ -12,6 +12,6 @@ data class SyncSummary(
 
 interface IDataSyncCoordinator {
     suspend fun syncAllData(): Result<SyncSummary>
-    suspend fun clearAllData()
+    suspend fun clearAllData(clearManualData: Boolean = false)
     fun cancelActiveSync()
 }

@@ -35,7 +35,31 @@ class AuthSessionManager @Inject constructor(
         }
     }
 
-    override fun isAuthenticated(): Boolean = _sessionState.value is SessionState.Authenticated
+    override fun isAuthenticated(): Boolean {
+        refreshLockoutStateIfExpired()
+        return _sessionState.value is SessionState.Authenticated
+    }
+
+    override fun refreshLockoutStateIfExpired(): Boolean {
+        val current = _sessionState.value
+        if (current is SessionState.LockedOut) {
+            val expired = !lockoutManager.isLockedOut() || System.currentTimeMillis() >= current.unlockAtMillis
+            if (expired) {
+                lockoutManager.cleanExpiredLockout()
+                val studentId = storage.getStudentId()
+                if (storage.isLoggedIn() && !studentId.isNullOrBlank()) {
+                    autoReloginCircuitBroken.set(false)
+                    _sessionState.value = SessionState.Authenticated(studentId)
+                } else {
+                    _sessionState.value = SessionState.LoggedOut
+                }
+                return true
+            }
+        } else {
+            lockoutManager.cleanExpiredLockout()
+        }
+        return false
+    }
 
     override fun currentStudentId(): String? = when (val state = _sessionState.value) {
         is SessionState.Authenticated -> state.studentId

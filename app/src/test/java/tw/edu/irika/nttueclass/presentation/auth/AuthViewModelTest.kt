@@ -13,6 +13,7 @@ import org.junit.Rule
 import org.junit.Test
 import tw.edu.irika.nttueclass.data.remote.auth.AuthResult
 import tw.edu.irika.nttueclass.domain.auth.ILogoutCoordinator
+import tw.edu.irika.nttueclass.domain.auth.ReauthReason
 import tw.edu.irika.nttueclass.domain.auth.SessionState
 import tw.edu.irika.nttueclass.domain.repository.SyncSummary
 import tw.edu.irika.nttueclass.testutil.FakeAuthManager
@@ -36,10 +37,10 @@ class AuthViewModelTest {
     private var syncScheduleCalls = 0
 
     private val fakeLogoutCoordinator = object : ILogoutCoordinator {
-        override suspend fun logout() {
+        override suspend fun logout(clearManualData: Boolean) {
             logoutCoordinatorCalls++
             fakeAuthManager.logout()
-            fakeSyncCoordinator.clearAllData()
+            fakeSyncCoordinator.clearAllData(clearManualData = clearManualData)
             fakeSessionManager.onLoggedOut()
         }
     }
@@ -217,6 +218,7 @@ class AuthViewModelTest {
 
     @Test
     fun testSilentRefreshSession() = runTest {
+        fakeStorage.saveCredentials("11411188", "pass")
         val viewModel = createViewModel()
         fakeAuthManager.silentRefreshResult = true
 
@@ -227,6 +229,34 @@ class AuthViewModelTest {
 
         assertTrue(refreshSuccess)
         assertTrue(fakeSessionManager.isAuthenticated())
+        assertEquals(1, fakeSyncCoordinator.syncCalls)
+    }
+
+    @Test
+    fun testTriggerSyncAutoRecoversFromSessionExpiredWhenCredentialsSaved() = runTest {
+        fakeStorage.saveCredentials("11411188", "pass")
+        fakeSessionManager.onReauthRequired("11411188", ReauthReason.SESSION_EXPIRED)
+        fakeAuthManager.silentRefreshResult = true
+
+        val viewModel = createViewModel()
+        viewModel.triggerSync(emitEvents = true)
+
+        assertEquals(1, fakeAuthManager.silentRefreshCalls)
+        assertEquals(1, fakeSyncCoordinator.syncCalls)
+        assertTrue(fakeSessionManager.isAuthenticated())
+    }
+
+    @Test
+    fun testTriggerSyncDoesNotAutoReloginAfterInvalidCredentials() = runTest {
+        fakeStorage.saveCredentials("11411188", "old_pass")
+        fakeSessionManager.tripAutoReloginCircuitBreaker()
+        fakeSessionManager.onReauthRequired("11411188", ReauthReason.INVALID_CREDENTIALS)
+
+        val viewModel = createViewModel()
+        viewModel.triggerSync(emitEvents = true)
+
+        assertEquals(0, fakeAuthManager.silentRefreshCalls)
+        assertEquals(0, fakeSyncCoordinator.syncCalls)
     }
 
     @Test

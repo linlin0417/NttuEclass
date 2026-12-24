@@ -35,3 +35,13 @@ val DarkTextMuted = Color(0xFF707070)       // 深灰弱化提示字
 val StatusUrgent = Color(0xFFEF4444)        // 即期截止/錯誤警示 (紅)
 val StatusWarning = Color(0xFFF59E0B)       // 倒數預警 (橘黃)
 val StatusSuccess = Color(0xFF10B981)       // 已完成/已繳交 (綠)
+
+// ==========================================
+// 日曆類型識別色 (淺色 / OLED 深色主題)
+// ==========================================
+val CalendarAssignmentLight = PacificBlue
+val CalendarAssignmentDark = Color(0xFF60A5FA)
+val CalendarQuizLight = Color(0xFFD97706)
+val CalendarQuizDark = Color(0xFFFBBF24)
+val CalendarExamLight = Color(0xFF7C3AED)
+val CalendarExamDark = Color(0xFFC084FC)

@@ -31,9 +31,13 @@ object ResponseAuthClassifier {
 
         // 2. FormosaSoft redirects unauthenticated access on protected course subpages
         //    to the public /course/info/{id} page instead of returning 401/302-to-login.
+        //    If we have an authenticated HTML body, do NOT falsely kill a valid session.
         if (REGEX_PROTECTED_COURSE_PATH.containsMatchIn(lowerRequestedUrl) &&
             lowerFinalUrl.contains("/course/info/")
         ) {
+            if (body.isNotBlank() && isAuthenticatedHtml(body, finalUrl)) {
+                return false
+            }
             return true
         }
 

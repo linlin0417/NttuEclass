@@ -24,6 +24,7 @@ import tw.edu.irika.nttueclass.domain.repository.ITaskRepository
 import tw.edu.irika.nttueclass.domain.repository.ITimetableRepository
 import tw.edu.irika.nttueclass.domain.repository.SyncSummary
 import tw.edu.irika.nttueclass.notification.ClassReminderScheduler
+import tw.edu.irika.nttueclass.notification.ExamReminderScheduler
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
@@ -44,6 +45,7 @@ class DataSyncCoordinator private constructor(
     private val courseMaterialDao: CourseMaterialDao,
     private val storage: SecureCredentialStorage,
     private val classReminderScheduler: ClassReminderScheduler?,
+    private val examReminderScheduler: ExamReminderScheduler?,
     private val appPreferencesRepository: AppPreferencesRepository?,
     private val dispatchers: DispatcherProvider,
     private val onRescheduleReminders: (suspend (List<tw.edu.irika.nttueclass.domain.model.TimetableSlot>) -> Unit)?,
@@ -64,6 +66,7 @@ class DataSyncCoordinator private constructor(
         courseMaterialDao: CourseMaterialDao,
         storage: SecureCredentialStorage,
         classReminderScheduler: ClassReminderScheduler,
+        examReminderScheduler: ExamReminderScheduler,
         appPreferencesRepository: AppPreferencesRepository,
         dispatchers: DispatcherProvider
     ) : this(
@@ -79,6 +82,7 @@ class DataSyncCoordinator private constructor(
         courseMaterialDao = courseMaterialDao,
         storage = storage,
         classReminderScheduler = classReminderScheduler,
+        examReminderScheduler = examReminderScheduler,
         appPreferencesRepository = appPreferencesRepository,
         dispatchers = dispatchers,
         onRescheduleReminders = null,
@@ -113,6 +117,7 @@ class DataSyncCoordinator private constructor(
         courseMaterialDao = courseMaterialDao,
         storage = storage,
         classReminderScheduler = null,
+        examReminderScheduler = null,
         appPreferencesRepository = null,
         dispatchers = dispatchers,
         onRescheduleReminders = onRescheduleReminders,
@@ -277,12 +282,17 @@ class DataSyncCoordinator private constructor(
         }
     }
 
-    override suspend fun clearAllData() = withContext(dispatchers.io) {
+    override suspend fun clearAllData(clearManualData: Boolean) = withContext(dispatchers.io) {
         cancelActiveSync()
         timetableDao.deleteAll()
         courseDao.deleteAll()
         announcementDao.deleteAll()
-        taskDao.deleteAll()
+        if (clearManualData) {
+            runNonCritical { examReminderScheduler?.cancelAllExamRemindersFromDb() }
+            taskDao.deleteAll()
+        } else {
+            taskDao.deleteSyncedOnly()
+        }
         courseMaterialDao.deleteAll()
         runCatching {
             val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
